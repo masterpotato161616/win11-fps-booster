@@ -72,6 +72,14 @@ First time: pick 3, reboot once.
 
 Registry paths, impact and risk for every item: [docs/ACTIONS.md](docs/ACTIONS.md).
 
+## How it works
+
+What each item changes, why it helps, and what it costs is written up in [docs/HOW.md](docs/HOW.md) (Chinese).
+
+It covers the difference between average frame rate and frame time, the path a frame takes from input to scanout, why Nagle plus delayed ACK feels like "20 ms ping but you shoot late", what HAGS actually accelerates, why `EmptyWorkingSet` isn't "freeing memory", and how the health score weights are chosen.
+
+There's also a section listing **popular tweaks this tool refuses to do** — disabling SysMain, clearing the standby list, switching DNS to 1.1.1.1, disabling IPv6, `useplatformclock true` — with the reasoning for each.
+
 **Advanced, off by default:** fixed pagefile, SysMain off, HVCI off, VBS off, per-game fullscreen optimization off. These have real costs — turning off VBS also kills WSL2 and Docker Desktop — so they live behind `6` and ask one at a time.
 
 ## Health check

@@ -101,6 +101,21 @@ exe 是脚本外面套了一层壳：双击时把内置的脚本解到自己旁�
 
 每一条的注册表路径、收益、风险、还原方式见 [docs/ACTIONS.md](docs/ACTIONS.md)。
 
+## 原理
+
+每一项到底改了什么、为什么有用、代价在哪，单独写了一篇：[docs/HOW.md](docs/HOW.md)。
+
+里面讲了这些：
+
+- 为什么平均帧率好看也可能卡，帧生成时间才是关键
+- 一帧从输入到屏幕要经过哪些环节，每个环节慢在哪里
+- Nagle 算法为什么会让"ping 20ms 但开枪慢半拍"
+- 硬件加速 GPU 调度到底加速了什么，什么时候无感
+- `EmptyWorkingSet` 为什么不是"释放内存"，以及开游戏前做它的坏处
+- 体检分数的权重是怎么定的
+
+还有一节列了**那些流行但我没做的 tweak**：禁用 SysMain、清空 standby list、改 DNS 到 1.1.1.1、关闭 IPv6、`useplatformclock true`，以及不做的理由。有些是老 XP 时代的遗留，有些纯粹是心理作用。
+
 ### 高级项（默认不选）
 
 固定虚拟内存、关闭 SysMain、关闭内存完整性 HVCI、关闭 VBS、关闭单个游戏的全屏优化。
@@ -215,6 +230,7 @@ CHANGELOG.md            版本记录
 CONTRIBUTING.md         怎么加一项优化、怎么打包 exe
 docs/
   ACTIONS.md            21 项改动的注册表路径和风险
+  HOW.md                原理：每一项切在哪、为什么有用、代价是什么
   CLEAN.md              清理功能会删什么、不删什么
   WIN10.md              Windows 10 差异说明
   LAUNCH.md             发布文案（写给自己的）
