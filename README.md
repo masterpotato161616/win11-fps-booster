@@ -20,6 +20,10 @@ Windows 10 / 11 的游戏优化脚本。网游和 3A 用两套参数，改了什
 
 这些信息采样一次会缓存 7 天（`%LOCALAPPDATA%\WinFPS\sysinfo.json`），所以第一次启动多花一秒，之后是读文件。换了硬件想立刻刷新，跑 `.\WinFPS.ps1 -Mode sysinfo -Refresh`。
 
+![界面](docs/preview-gui.png)
+
+图形界面版 `WinFPS-GUI.exe` 是 32 位的，按钮点一下就跑，右边实时输出，跑完能直接看到这一轮改了什么。
+
 ![菜单](docs/preview-menu.png)
 
 ---

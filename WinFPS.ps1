@@ -12,13 +12,14 @@ param(
     [switch]$Recycle,
     [switch]$Refresh,
     [switch]$Enable,
-    [switch]$Disable
+    [switch]$Disable,
+    [string[]]$Only
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$script:Version = '1.10.0'
+$script:Version = '1.11.0'
 $script:Author  = 'Masterpotato'
 $script:DataDir = Join-Path $env:LOCALAPPDATA 'WinFPS'
 $script:Undo    = New-Object System.Collections.ArrayList
@@ -1576,7 +1577,8 @@ function Run-Profile {
         ($a.Profiles | Where-Object { $want -contains $_ }) -and
         ($Advanced -or -not $a.Advanced) -and
         (-not $a.NeedsPath -or $GamePath) -and
-        ($script:OSBuild -ge $a.MinBuild)
+        ($script:OSBuild -ge $a.MinBuild) -and
+        (-not $Only -or ($Only -contains $a.Id))
     })
 
 
@@ -1613,7 +1615,7 @@ function Run-Advanced {
         if (Request-Elevation 'advanced') { return }
         return
     }
-    $targets = @($script:Actions | Where-Object { $_.Advanced })
+    $targets = @($script:Actions | Where-Object { $_.Advanced -and (-not $Only -or ($Only -contains $_.Id)) })
     Head "高级选项  ·  共 $($targets.Count) 项"
     Note '这些选项有真实取舍，不是「越优化越好」，请逐条确认。'
     Write-Host ''
