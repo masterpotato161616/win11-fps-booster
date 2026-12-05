@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet('menu','net','aaa','all','check','revert','backups','ram','disk','advanced','logs')]
+    [ValidateSet('menu','net','aaa','all','check','revert','backups','ram','disk','advanced','logs','update')]
     [string]$Mode = 'menu',
     [switch]$DryRun,
     [switch]$Yes,
@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$script:Version = '1.6.0'
+$script:Version = '1.7.0'
 $script:Author  = 'Masterpotato'
 $script:DataDir = Join-Path $env:LOCALAPPDATA 'WinFPS'
 $script:Undo    = New-Object System.Collections.ArrayList
@@ -50,6 +50,13 @@ function Note   { param([string]$t) Write-Host ("     " + (Paint $t '38;5;244'))
 
 
 function Banner {
+    Write-Host ''
+    Write-Host (Paint '   ██████╗ ████████╗████████╗' '1;38;5;51')
+    Write-Host (Paint '   ██╔══██╗╚══██╔══╝╚══██╔══╝' '1;38;5;45')
+    Write-Host (Paint '   ██████╔╝   ██║      ██║   ' '1;38;5;39')
+    Write-Host (Paint '   ██╔═══╝    ██║      ██║   ' '1;38;5;33')
+    Write-Host (Paint '   ██║        ██║      ██║   ' '38;5;27')
+    Write-Host (Paint '   ╚═╝        ╚═╝      ╚═╝   ' '38;5;25')
     Write-Host ''
     Line '38;5;39'
     Write-Host ("   " + (Paint 'WinFPS' '1;38;5;51') + (Paint "  ·  游戏帧率优化  v$script:Version" '38;5;250'))
@@ -285,6 +292,137 @@ function Reg-Get {
         $k = Get-Item -Path $Path -ErrorAction Stop
         return $k.GetValue($Name)
     } catch { return $null }
+}
+
+function Reg-Remove {
+    param([string]$Path, [string]$Name)
+    if ($DryRun) { DryNote "REG DELETE $Path\$Name"; return }
+    $existed = $false; $old = $null; $oldKind = ''
+    try {
+        $k = Get-Item -Path $Path -ErrorAction Stop
+        $oldKind = $k.GetValueKind($Name).ToString()
+        $old = $k.GetValue($Name)
+        $existed = $true
+    } catch { $existed = $false }
+    if (-not $existed) { return }
+    Remove-ItemProperty -Path $Path -Name $Name -ErrorAction SilentlyContinue
+    Add-Undo -Type 'Reg' -Path $Path -Name $Name -Old $old -Existed $true -OldKind $oldKind
+}
+
+function Get-UpdateState {
+    $rows = @()
+    foreach ($n in 'wuauserv', 'bits') {
+        $s = Get-Service $n -ErrorAction SilentlyContinue
+        if ($s) {
+            $rows += [pscustomobject]@{ Item = "$n 服务"; Value = "$($s.StartType) / $($s.Status)"; Bad = ($s.StartType -eq 'Disabled') }
+        }
+    }
+    $auPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+    $wuPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+    $uxPath = 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'
+
+    $no = Reg-Get $auPath 'NoAutoUpdate'
+    $rows += [pscustomobject]@{
+        Item = '自动更新策略'
+        Value = if ($null -eq $no) { '系统默认' } elseif ($no -eq 1) { '被策略禁用' } else { "AUOptions=$no" }
+        Bad = ($no -eq 1)
+    }
+    $tr = Reg-Get $wuPath 'TargetReleaseVersion'
+    $rows += [pscustomobject]@{
+        Item = '目标版本锁定'
+        Value = if ($null -eq $tr) { '未锁定' } else { "锁定在 $(Reg-Get $wuPath 'TargetReleaseVersionInfo')" }
+        Bad = ($null -ne $tr)
+    }
+    $ws = Reg-Get $wuPath 'WUServer'
+    $rows += [pscustomobject]@{
+        Item = '更新服务器'
+        Value = if ($null -eq $ws) { '微软官方' } else { $ws }
+        Bad = ($null -ne $ws)
+    }
+    $px = Reg-Get $uxPath 'PauseUpdatesExpiryTime'
+    $rows += [pscustomobject]@{
+        Item = '暂停更新'
+        Value = if ($null -eq $px) { '没有暂停' } else { "暂停到 $px" }
+        Bad = ($null -ne $px)
+    }
+    return $rows
+}
+
+function Invoke-UpdateManager {
+    if (-not (Test-Admin) -and -not $DryRun) {
+        if (Request-Elevation 'update') { return }
+        return
+    }
+    Head 'Windows 更新状态'
+    $rows = @(Get-UpdateState)
+    foreach ($r in $rows) {
+        $mark = if ($r.Bad) { Paint '✖' '38;5;203' } else { Paint '✔' '38;5;42' }
+        Write-Host ("     $mark  {0,-16} {1}" -f $r.Item, $r.Value)
+    }
+
+    $bad = @($rows | Where-Object { $_.Bad })
+    Write-Host ''
+    if ($bad.Count -eq 0) {
+        Note '更新是正常状态，没有被策略或服务限制。'
+        return
+    }
+
+    Warn "有 $($bad.Count) 处被改动过，更新可能因此停掉。"
+    Note '这一步会把它们清回系统默认：解除服务禁用、删掉禁用和暂停的策略项、清空版本锁定。'
+    Note '只动策略和暂停，不改你的更新历史，也不下载任何东西。'
+    if ($DryRun) {
+        Write-Host ''
+        Note '演练模式：上面是当前状态，这里不会改任何东西。去掉 -DryRun 才执行。'
+        return
+    }
+    if ([Console]::IsInputRedirected) { Warn '没有交互输入，已取消。要自动执行请加 -Yes'; return }
+    if (-not $Yes) {
+        $ans = Read-Host '    恢复为默认？[y/N]'
+        if ($ans -notmatch '^[Yy]') { Warn '已取消'; return }
+    }
+
+    Head '恢复'
+    foreach ($n in 'wuauserv', 'bits') {
+        $s = Get-Service $n -ErrorAction SilentlyContinue
+        if (-not $s) { continue }
+        if ($s.StartType -eq 'Disabled') {
+            Set-Service $n -StartupType Manual -ErrorAction SilentlyContinue
+            Add-Undo -Type 'Cmd' -Undo "Set-Service $n -StartupType Disabled"
+            Write-Host ("  " + (Paint '✔' '38;5;42') + "  $n 服务启动类型改回手动")
+            Log 'OK' "$n 服务改回手动"
+        }
+        if ((Get-Service $n).Status -ne 'Running') {
+            Start-Service $n -ErrorAction SilentlyContinue
+            Write-Host ("  " + (Paint '✔' '38;5;42') + "  $n 服务已启动")
+            Log 'OK' "$n 服务已启动"
+        }
+    }
+
+    $targets = @(
+        @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'; N = @('NoAutoUpdate', 'AUOptions') }
+        @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'; N = @('WUServer', 'WUStatusServer', 'UseWUServer', 'DisableWindowsUpdateAccess', 'DoNotConnectToWindowsUpdateInternetLocations', 'TargetReleaseVersion', 'TargetReleaseVersionInfo', 'SetDisableUXWUAccess') }
+        @{ P = 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'; N = @('PauseUpdatesExpiryTime', 'PauseUpdatesStartTime', 'PauseFeatureUpdatesStartTime', 'PauseFeatureUpdatesEndTime', 'PauseQualityUpdatesStartTime', 'PauseQualityUpdatesEndTime') }
+        @{ P = 'HKCU:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings'; N = @('PauseUpdatesExpiryTime', 'PauseUpdatesStartTime', 'PauseFeatureUpdatesStartTime', 'PauseFeatureUpdatesEndTime', 'PauseQualityUpdatesStartTime', 'PauseQualityUpdatesEndTime') }
+    )
+    $removed = 0
+    foreach ($tg in $targets) {
+        foreach ($name in $tg.N) {
+            $before = Reg-Get $tg.P $name
+            if ($null -ne $before) {
+                Reg-Remove $tg.P $name
+                $removed++
+                Write-Host ("  " + (Paint '✔' '38;5;42') + "  清除 $name")
+                Log 'OK' "清除更新限制 $($tg.P)\$name"
+            }
+        }
+    }
+
+    $f = Save-BackupFile
+    Head '结果'
+    Write-Host ("     清除 $removed 项限制")
+    if ($f) { Write-Host ("     " + (Paint '备份' '38;5;244') + "  $f") }
+    if (-not (Test-Admin)) { Note '没提权的话部分策略改不动，双击启动器再来一次。' }
+    Note '系统会在下次检查时自己拉取更新，不用手动点什么。'
 }
 
 function PowerSetting-Get {
@@ -1044,19 +1182,6 @@ function Get-HealthReport {
         }
     } catch { }
 
-    try {
-        $vc2 = Get-MainGpu
-        if ($vc2 -and $vc2.DriverDate) {
-            $days = [int]((Get-Date) - $vc2.DriverDate).TotalDays
-            $name = $vc2.Name
-            if ($days -gt 365) {
-                $score -= 6
-                [void]$issues.Add(@('✖', "显卡驱动已 $days 天没更新（$name）", '新驱动通常带 5-15% 帧率提升', 6))
-            } else {
-                [void]$issues.Add(@('✔', "显卡驱动较新（$name，$days 天前）", '', 0))
-            }
-        }
-    } catch { }
 
     try {
         if ((Get-CimInstance Win32_ComputerSystem).AutomaticManagedPagefile) {
@@ -1182,6 +1307,7 @@ function Show-Menu {
     Write-Host ("   " + (Paint '[7]' '38;5;81') + "  清理内存     " + (Paint '把进程工作集压回页面文件，会掉帧，开游戏前别用' '38;5;244'))
     Write-Host ("   " + (Paint '[8]' '38;5;81') + "  清理 C 盘    " + (Paint '先扫描再确认，列出每一项能释放多少' '38;5;244'))
     Write-Host ("   " + (Paint '[9]' '38;5;81') + "  查看日志     " + (Paint '最近几次运行都做了什么' '38;5;244'))
+    Write-Host ("   " + (Paint '[10]' '38;5;81') + " 恢复更新     " + (Paint '被优化脚本禁掉的更新，还原成系统默认' '38;5;244'))
     Write-Host ("   " + (Paint '[0]' '38;5;81') + "  退出")
     Write-Host ''
     if (Test-IsLaptop) { Note '笔记本和台式机跑同一套。插电时用，用电池时这些设置会让续航明显变短。' }
@@ -1296,6 +1422,7 @@ if ($Mode -eq 'check') {
 }
 
 if ($Mode -eq 'revert') { Invoke-Revert -File $Backup; return }
+if ($Mode -eq 'update') { Invoke-UpdateManager; return }
 
 $needsAdmin = $Mode -in @('net','aaa','all')
 if ($needsAdmin -and -not (Test-Admin) -and -not $DryRun) {
@@ -1305,19 +1432,25 @@ if ($needsAdmin -and -not (Test-Admin) -and -not $DryRun) {
 }
 
 if ($Mode -eq 'menu') {
-    $ans = Show-Menu
-    switch ($ans) {
-        '1' { Run-Profile 'net' }
-        '2' { Run-Profile 'aaa' }
-        '3' { Run-Profile 'all' }
-        '4' { Get-HealthReport | Out-Null }
-        '5' { Invoke-Revert }
-        '6' { Run-Advanced }
-        '7' { Invoke-RamClean }
-        '8' { Invoke-DiskClean }
-        '9' { Show-Logs }
-        default { Write-Host ''; Note '再见。'; }
+    while ($true) {
+        $ans = Show-Menu
+        if ([string]::IsNullOrWhiteSpace($ans) -or $ans -eq '0') { break }
+        switch ($ans) {
+            '1' { Run-Profile 'net' }
+            '2' { Run-Profile 'aaa' }
+            '3' { Run-Profile 'all' }
+            '4' { Get-HealthReport | Out-Null }
+            '5' { Invoke-Revert }
+            '6' { Run-Advanced }
+            '7' { Invoke-RamClean }
+            '8' { Invoke-DiskClean }
+            '9' { Show-Logs }
+            '10' { Invoke-UpdateManager }
+            default { Warn '没有这个选项' }
+        }
+        Write-Host ''
     }
+    Write-Host ''; Note '再见。'
     return
 }
 
