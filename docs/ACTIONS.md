@@ -34,7 +34,7 @@
 
 | 项 | 收益 | 风险 | 改动 | 生效 |
 |---|---|---|---|---|
-| 开硬件加速 GPU 调度 | 高 | 低 | `HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\HwSchMode=2` | 重启 |
+| 开硬件加速 GPU 调度 | 高 | 低 | `HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\HwSchMode=2`，Win10 要 2004（19041）及以上 | 重启 |
 | 游戏目录加杀软排除 | 高 | 低 | `Add-MpPreference -ExclusionPath`，扫 Steam / Epic / Riot / WeGame 常见路径，也可以 `-GamePath` 指定 | 立即 |
 
 ## 高级（默认不选）
@@ -62,4 +62,6 @@
 }
 ```
 
-还原倒序执行。`Existed` 是 false 的直接删，否则按原类型写回原值。powercfg 类的改动靠提前复制一份电源方案，回滚就是切回原 GUID。
+还原倒序执行。`Existed` 是 false 的直接删，否则按原类型写回原值。powercfg 类的改动靠提前复制一份电源方案，回滚时切回原方案再删掉副本。
+
+电源子项（无线省电、USB 休眠、PCIe 链路、核心停泊）的当前值从 `HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\<方案>\<子组>\<设置>\ACSettingIndex` 读，不走 `powercfg /query`，避免解析中文输出。

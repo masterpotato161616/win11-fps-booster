@@ -1,6 +1,6 @@
 # WinFPS
 
-Windows 11 gaming script. Two presets, one for online games and one for single-player. It prints every registry path it touches and can undo the whole run.
+Windows 10 / 11 gaming script. Two presets, one for online games and one for single-player. It prints every registry path it touches and can undo the whole run.
 
 ![ci](https://github.com/masterpotato161616/win11-fps-booster/actions/workflows/ci.yml/badge.svg)
 
@@ -24,6 +24,12 @@ Menu:
 | 6 | advanced |
 
 Reboot once afterwards. GPU scheduling needs it.
+
+## Windows 10
+
+Same script, branches on the build number and prints it in the banner. Windows 10 2004 and newer get everything; older builds are told to upgrade and the GPU scheduling entry is skipped automatically. Settings hints match the OS you're on, so you won't be sent to a menu that only exists on 11.
+
+Details in [docs/WIN10.md](docs/WIN10.md).
 
 ## What the presets change
 
@@ -64,7 +70,7 @@ No disabling Defender. It only adds game folder exclusions. No deleting services
 
 ## Known limits
 
-- Tested on Windows 11 24H2 only, Windows 10 is unverified
+- Full write and rollback round trip verified on Windows 11. The Windows 10 branch is verified by build-number simulation only, not on real hardware yet
 - Some boards have no PCIe power saving or wireless adapter setting, that entry reports a failure and the rest continues
 - Low latency modes in the GPU control panel can't be scripted, set them by hand
 - A low score is sometimes a hardware problem. XMP, discrete GPU routing, running on AC power are on you

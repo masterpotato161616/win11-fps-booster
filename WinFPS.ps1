@@ -14,12 +14,17 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$script:Version = '1.0.0'
+$script:Version = '1.1.0'
 $script:Author  = 'Masterpotato'
 $script:DataDir = Join-Path $env:LOCALAPPDATA 'WinFPS'
 $script:Undo    = New-Object System.Collections.ArrayList
 $script:DryLog  = $null
 $script:MadeBackupScheme = $false
+
+$osInfo = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+$script:OSBuild = if ($osInfo) { [int]$osInfo.BuildNumber } else { 0 }
+$script:OSName  = if ($script:OSBuild -ge 22000) { 'Windows 11' } elseif ($script:OSBuild -ge 10240) { 'Windows 10' } else { 'Windows' }
+$script:IsWin11 = $script:OSBuild -ge 22000
 
 $script:ESC = [char]27
 $script:UseColor = (-not $NoColor) -and (-not $env:NO_COLOR) -and ($Host.Name -ne 'ServerRemoteHost')
@@ -40,8 +45,8 @@ function Step   { param([string]$t) Write-Host ("  " + (Paint '·' '38;5;244') +
 function Banner {
     Write-Host ''
     Line '38;5;39'
-    Write-Host ("   " + (Paint 'WinFPS' '1;38;5;51') + (Paint "  ·  Windows 11 帧率优化  v$script:Version" '38;5;250'))
-    Write-Host ("   " + (Paint '网游 / 3A 双模式   ·   全程可还原   ·   零依赖' '38;5;244'))
+    Write-Host ("   " + (Paint 'WinFPS' '1;38;5;51') + (Paint "  ·  游戏帧率优化  v$script:Version" '38;5;250'))
+    Write-Host ("   " + (Paint "$script:OSName · Build $script:OSBuild   ·   网游 / 3A 双模式   ·   全程可还原" '38;5;244'))
     Write-Host ("   " + (Paint "by $script:Author" '38;5;179'))
     Line '38;5;39'
 }
@@ -131,15 +136,26 @@ function Reg-Get {
     } catch { return $null }
 }
 
+function PowerSetting-Get {
+    param([string]$Sub, [string]$Setting)
+    try {
+        $scheme = Get-ActiveSchemeGuid
+        if (-not $scheme) { return $null }
+        $p = "HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\$scheme\$Sub\$Setting"
+        $v = (Get-ItemProperty -Path $p -Name 'ACSettingIndex' -ErrorAction Stop).ACSettingIndex
+        return [int]$v
+    } catch { return $null }
+}
+
 function PowerCfg-InitBackup {
     if ($script:MadeBackupScheme -or $DryRun) { return }
     $cur = Get-ActiveSchemeGuid
     if (-not $cur) { return }
     $new = [guid]::NewGuid().ToString()
     $null = powercfg -duplicatescheme $cur $new 2>$null
-    Add-Undo -Type 'Cmd' -Undo "powercfg /setactive $cur"
+    Add-Undo -Type 'Cmd' -Undo "powercfg /setactive $cur; powercfg /delete $new 2>`$null"
     $script:MadeBackupScheme = $true
-    Note "已备份当前电源方案 → $cur"
+    Note "已复制一份电源方案作备份，还原时切回原方案并删掉副本"
 }
 
 function PowerCfg-Set {
@@ -274,7 +290,7 @@ $script:Actions = @(
     [pscustomobject]@{
         Id='wifi'; Title='无线网卡满功率 + 关 USB 休眠'; Profiles=@('net'); Impact=2; Risk='低'; Laptop='笔记本用电池时更耗电'
         Desc='网卡不再为省电降功率，鼠标键盘不会被系统挂起'
-        Test={ $false }
+        Test={ (PowerSetting-Get '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1' '12bbebe6-58d6-4636-95bb-3217ef867c1a') -eq 0 -and (PowerSetting-Get '2a737441-1930-4402-8d77-b2bebba308a3' '48e6b7a6-50f5-4782-a5d4-53bb8f07e226') -eq 0 }
         Apply={
             PowerCfg-Set '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1' '12bbebe6-58d6-4636-95bb-3217ef867c1a' '0'
             PowerCfg-Set '2a737441-1930-4402-8d77-b2bebba308a3' '48e6b7a6-50f5-4782-a5d4-53bb8f07e226' '0'
@@ -283,13 +299,13 @@ $script:Actions = @(
     [pscustomobject]@{
         Id='pcie'; Title='关闭 PCIe 链路省电'; Profiles=@('net'); Impact=2; Risk='低'; Laptop=''
         Desc='显卡不再频繁进出低功耗状态，减少每帧的唤醒延迟'
-        Test={ $false }
+        Test={ (PowerSetting-Get '501a4d13-42af-4429-9fd1-a8218c268e20' 'ee12f906-d277-404b-b6da-e5fa1a576df5') -eq 0 }
         Apply={ PowerCfg-Set '501a4d13-42af-4429-9fd1-a8218c268e20' 'ee12f906-d277-404b-b6da-e5fa1a576df5' '0' }
     }
     [pscustomobject]@{
         Id='parking'; Title='关闭 CPU 核心停泊'; Profiles=@('net'); Impact=2; Risk='中'; Laptop='笔记本强烈建议跳过'
         Desc='所有核心保持唤醒，消除「后台核心唤醒」造成的瞬时卡顿'
-        Test={ $false }
+        Test={ (PowerSetting-Get '54533251-82be-4824-96c1-47b60b740d00' '0cc5b647-c1df-4637-891a-dec35c318583') -ge 100 }
         Apply={
             PowerCfg-Set '54533251-82be-4824-96c1-47b60b740d00' '0cc5b647-c1df-4637-891a-dec35c318583' '100'
             PowerCfg-Set '54533251-82be-4824-96c1-47b60b740d00' '893dee8e-2bef-41e0-89c6-b55d0929964c' '100'
@@ -409,6 +425,8 @@ foreach ($a in $script:Actions) {
     if (-not $a.PSObject.Properties['Advanced']) { $a | Add-Member -NotePropertyName Advanced -NotePropertyValue $false }
     if (-not $a.PSObject.Properties['Laptop'])   { $a | Add-Member -NotePropertyName Laptop -NotePropertyValue '' }
     if (-not $a.PSObject.Properties['NeedsPath']) { $a | Add-Member -NotePropertyName NeedsPath -NotePropertyValue $false }
+    if (-not $a.PSObject.Properties['MinBuild']) { $a | Add-Member -NotePropertyName MinBuild -NotePropertyValue 0 }
+    if ($a.Id -eq 'hags') { $a.MinBuild = 19041 }
 }
 
 function Invoke-Action {
@@ -474,7 +492,8 @@ function Get-HealthReport {
             $max = [int]$vc.MaxRefreshRate
             if ($max -gt $cur + 5) {
                 $score -= 15
-                [void]$issues.Add(@('✖', "桌面刷新率 ${cur}Hz，显示器支持 ${max}Hz", "设置 → 系统 → 显示 → 高级显示 → 选择 ${max}Hz", 15))
+                $hint = if ($script:IsWin11) { "设置 → 系统 → 显示 → 高级显示 → 选择 ${max}Hz" } else { "设置 → 系统 → 显示 → 高级显示设置 → 刷新率选 ${max}Hz" }
+                [void]$issues.Add(@('✖', "桌面刷新率 ${cur}Hz，显示器支持 ${max}Hz", $hint, 15))
             } else {
                 [void]$issues.Add(@('✔', "刷新率 ${cur}Hz（已到位）", '', 0))
             }
@@ -500,7 +519,8 @@ function Get-HealthReport {
         [void]$issues.Add(@('✔', '硬件加速 GPU 调度已开启', '', 0))
     } else {
         $score -= 8
-        [void]$issues.Add(@('✖', '硬件加速 GPU 调度未开启', '设置 → 系统 → 屏幕 → 显示卡 → 更改默认图形设置', 8))
+        $hint = if ($script:IsWin11) { '设置 → 系统 → 屏幕 → 显示卡 → 更改默认图形设置' } else { '设置 → 系统 → 显示 → 图形设置' }
+        [void]$issues.Add(@('✖', '硬件加速 GPU 调度未开启', $hint, 8))
     }
 
     try {
@@ -710,7 +730,8 @@ function Run-Profile {
         $a = $_
         ($a.Profiles | Where-Object { $want -contains $_ }) -and
         ($Advanced -or -not $a.Advanced) -and
-        (-not $a.NeedsPath -or $GamePath)
+        (-not $a.NeedsPath -or $GamePath) -and
+        ($script:OSBuild -ge $a.MinBuild)
     })
     if ($laptop) {
         $targets = @($targets | Where-Object { -not ($_.Laptop -match '强烈建议跳过') })
@@ -775,6 +796,14 @@ function Run-Advanced {
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 
 Banner
+
+if ($script:OSBuild -lt 10240) {
+    Warn '只支持 Windows 10 1607 及以上。'
+    return
+}
+if ($script:OSBuild -lt 19041) {
+    Warn "当前 Build $($script:OSBuild) 偏老，硬件加速 GPU 调度等项会被跳过，建议升到 Windows 10 2004 以上。"
+}
 
 if ($ListBackups -or $Mode -eq 'backups') {
     Head '已有备份'

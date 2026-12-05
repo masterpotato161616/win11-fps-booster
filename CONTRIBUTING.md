@@ -14,8 +14,9 @@
 几条硬要求：
 
 - `Apply` 里的写操作必须走 `Reg-Set` 或 `PowerCfg-Set`，直接 `Set-ItemProperty` 回滚不到
-- `Test` 只读，不能有副作用
+- `Test` 只读，不能有副作用。电源类子项用 `PowerSetting-Get` 读实际值，不要写 `{ $false }`，否则每次都会报"完成"
 - 要重启才生效的加 `Restart=$true`
+- 只在某个 build 之后才有的（比如硬件加速 GPU 调度要 19041），加 `MinBuild`
 - 笔记本上明显更费电的写进 `Laptop`，含「强烈建议跳过」的会被自动过滤
 - 有真实取舍的加 `Advanced=$true`，别塞进默认项
 - `Desc` 写清代价，只写收益的会被拒
