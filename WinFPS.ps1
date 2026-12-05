@@ -1,12 +1,4 @@
-﻿#Requires -Version 5.1
-<#
-    WinFPS  ·  Windows 11 游戏帧率优化工具
-    ------------------------------------------------------------
-    网游模式 / 3A 模式 · 全程可回滚 · 零第三方依赖 · 不删服务不关杀软
-    作者: Masterpotato
-    用法: 双击「双击我-启动.bat」，或在管理员 PowerShell 里跑 .\WinFPS.ps1
-#>
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidateSet('menu','net','aaa','all','check','revert','backups')]
     [string]$Mode = 'menu',
@@ -29,7 +21,6 @@ $script:Undo    = New-Object System.Collections.ArrayList
 $script:DryLog  = $null
 $script:MadeBackupScheme = $false
 
-# ────────────────────────────── 外观 ──────────────────────────────
 $script:ESC = [char]27
 $script:UseColor = (-not $NoColor) -and (-not $env:NO_COLOR) -and ($Host.Name -ne 'ServerRemoteHost')
 
@@ -55,7 +46,6 @@ function Banner {
     Line '38;5;39'
 }
 
-# ────────────────────────────── 基础 ──────────────────────────────
 function Test-Admin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
     $p  = New-Object Security.Principal.WindowsPrincipal($id)
@@ -69,7 +59,6 @@ function Test-IsLaptop {
     } catch { return $false }
 }
 
-# 取真正在输出画面的显卡（跳过串流/虚拟机/远程显示适配器）
 function Get-MainGpu {
     $all = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue)
     if ($all.Count -eq 0) { return $null }
@@ -91,7 +80,6 @@ function Get-ActiveSchemeGuid {
     return ''
 }
 
-# 记录一条可逆操作
 function Add-Undo {
     param([string]$Type, [string]$Path, [string]$Name, $Old, $Existed, [string]$OldKind, [string]$Undo)
     [void]$script:Undo.Add([ordered]@{
@@ -138,7 +126,6 @@ function Reg-Get {
     } catch { return $null }
 }
 
-# 电源方案备份：先把当前方案整份复制成备份，回滚时直接切回去
 function PowerCfg-InitBackup {
     if ($script:MadeBackupScheme -or $DryRun) { return }
     $cur = Get-ActiveSchemeGuid
@@ -162,8 +149,6 @@ function PowerCfg-Set {
     $null = powercfg /setactive SCHEME_CURRENT 2>$null
 }
 
-# ────────────────────────────── 动作表 ──────────────────────────────
-# Impact: 1-5 预期收益   Risk: 低/中/高   Profiles: net / aaa
 $script:Actions = @(
     [pscustomobject]@{
         Id='power'; Title='电源计划 → 卓越性能'; Profiles=@('net','aaa'); Impact=4; Risk='低'; Laptop='耗电增加'
@@ -414,7 +399,6 @@ $script:Actions = @(
     }
 )
 
-# 补齐可选字段，配合 StrictMode
 foreach ($a in $script:Actions) {
     if (-not $a.PSObject.Properties['Restart'])  { $a | Add-Member -NotePropertyName Restart -NotePropertyValue $false }
     if (-not $a.PSObject.Properties['Advanced']) { $a | Add-Member -NotePropertyName Advanced -NotePropertyValue $false }
@@ -422,7 +406,6 @@ foreach ($a in $script:Actions) {
     if (-not $a.PSObject.Properties['NeedsPath']) { $a | Add-Member -NotePropertyName NeedsPath -NotePropertyValue $false }
 }
 
-# ────────────────────────────── 执行 ──────────────────────────────
 function Invoke-Action {
     param($Act)
     $label = $Act.Title
@@ -474,13 +457,11 @@ function Show-Summary {
     if ($DryRun) { Write-Host ("`n     " + (Paint '这是演练模式，什么都没改。去掉 -DryRun 才会真正生效。' '38;5;214')) }
 }
 
-# ────────────────────────────── 体检 ──────────────────────────────
 function Get-HealthReport {
     Head '体检中（只读，不会改任何设置）'
     $issues = New-Object System.Collections.ArrayList
     $score  = 100
 
-    # 刷新率
     try {
         $vc = Get-MainGpu
         if ($vc -and $vc.CurrentRefreshRate -gt 0) {
@@ -495,7 +476,6 @@ function Get-HealthReport {
         }
     } catch { }
 
-    # 电源计划
     $g = Get-ActiveSchemeGuid
     if ($g -in @('8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c','e9a42b02-d5df-448d-aa00-03f14749eb61')) {
         [void]$issues.Add(@('✔', '电源计划已为高性能', '', 0))
@@ -504,7 +484,6 @@ function Get-HealthReport {
         [void]$issues.Add(@('✖', '电源计划是「平衡/节能」', '切到卓越性能可减少帧率波动', 10))
     }
 
-    # Game DVR
     if ((Reg-Get 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled') -eq 0) {
         [void]$issues.Add(@('✔', '游戏录制后台已关闭', '', 0))
     } else {
@@ -512,7 +491,6 @@ function Get-HealthReport {
         [void]$issues.Add(@('✖', '后台游戏录制仍然开着', '这是最常见的一档白丢帧率', 10))
     }
 
-    # HAGS
     if ((Reg-Get 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' 'HwSchMode') -eq 2) {
         [void]$issues.Add(@('✔', '硬件加速 GPU 调度已开启', '', 0))
     } else {
@@ -520,7 +498,6 @@ function Get-HealthReport {
         [void]$issues.Add(@('✖', '硬件加速 GPU 调度未开启', '设置 → 系统 → 屏幕 → 显示卡 → 更改默认图形设置', 8))
     }
 
-    # VBS
     try {
         $dg = Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction Stop
         if ($dg.VirtualizationBasedSecurityStatus -eq 2) {
@@ -531,7 +508,6 @@ function Get-HealthReport {
         }
     } catch { }
 
-    # 鼠标加速
     if ((Reg-Get 'HKCU:\Control Panel\Mouse' 'MouseSpeed') -eq '0') {
         [void]$issues.Add(@('✔', '鼠标加速已关闭', '', 0))
     } else {
@@ -539,7 +515,6 @@ function Get-HealthReport {
         [void]$issues.Add(@('✖', '鼠标加速开着（FPS 手感会飘）', '', 5))
     }
 
-    # Nagle
     try {
         $bad = 0; $tot = 0
         Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces' -ErrorAction SilentlyContinue | ForEach-Object {
@@ -554,7 +529,6 @@ function Get-HealthReport {
         }
     } catch { }
 
-    # 后台应用
     if ((Reg-Get 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' 'GlobalUserDisabled') -eq 1) {
         [void]$issues.Add(@('✔', '后台应用已限制', '', 0))
     } else {
@@ -562,7 +536,6 @@ function Get-HealthReport {
         [void]$issues.Add(@('✖', '商店应用在后台常驻', '', 5))
     }
 
-    # 启动项
     try {
         $n = @(Get-CimInstance Win32_StartupCommand -ErrorAction Stop).Count
         if ($n -gt 15) {
@@ -573,7 +546,6 @@ function Get-HealthReport {
         }
     } catch { }
 
-    # 显卡驱动
     try {
         $vc2 = Get-MainGpu
         if ($vc2 -and $vc2.DriverDate) {
@@ -588,7 +560,6 @@ function Get-HealthReport {
         }
     } catch { }
 
-    # 虚拟内存
     try {
         if ((Get-CimInstance Win32_ComputerSystem).AutomaticManagedPagefile) {
             $score -= 4
@@ -600,7 +571,6 @@ function Get-HealthReport {
 
     if ($score -lt 0) { $score = 0 }
 
-    # 输出
     Write-Host ''
     $barLen = 24
     $filled = [int][math]::Round($score / 100 * $barLen)
@@ -619,7 +589,6 @@ function Get-HealthReport {
         }
     }
 
-    # 硬件摘要
     try {
         $cs = Get-CimInstance Win32_ComputerSystem
         $os = Get-CimInstance Win32_OperatingSystem
@@ -636,7 +605,6 @@ function Get-HealthReport {
     return $score
 }
 
-# ────────────────────────────── 还原 ──────────────────────────────
 function Get-BackupFiles {
     if (-not (Test-Path $script:DataDir)) { return @() }
     return @(Get-ChildItem -Path $script:DataDir -Filter 'backup-*.json' | Sort-Object LastWriteTime -Descending)
@@ -700,7 +668,6 @@ function Invoke-Revert {
     Note '部分项目（HVCI / VBS / GPU 调度）需要重启才真正恢复。'
 }
 
-# ────────────────────────────── 菜单 ──────────────────────────────
 function Show-Menu {
     $laptop = Test-IsLaptop
     Write-Host ''
@@ -788,7 +755,6 @@ function Run-Advanced {
     Show-Summary -Stat $stat -BackupFile $f
 }
 
-# ────────────────────────────── 入口 ──────────────────────────────
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 
 Banner

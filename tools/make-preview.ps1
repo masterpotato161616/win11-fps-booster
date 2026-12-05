@@ -1,5 +1,4 @@
-﻿# 把终端输出渲染成 PNG，用于 README 展示。作者: Masterpotato
-param(
+﻿param(
     [Parameter(Mandatory = $true)][string]$TextFile,
     [Parameter(Mandatory = $true)][string]$Out,
     [string]$Title = 'Windows PowerShell',
@@ -16,7 +15,7 @@ while ($lines.Count -gt 0 -and [string]::IsNullOrWhiteSpace($lines[$lines.Count 
 while ($lines.Count -gt 0 -and [string]::IsNullOrWhiteSpace($lines[0])) {
     $lines = $lines[1..($lines.Count - 1)]
 }
-# 连续空行压成一行，避免图片过高
+
 $clean = New-Object System.Collections.ArrayList
 $prevBlank = $false
 foreach ($l in $lines) {
