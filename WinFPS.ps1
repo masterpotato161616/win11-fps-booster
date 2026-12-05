@@ -14,12 +14,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$script:Version = '1.1.0'
+$script:Version = '1.1.1'
 $script:Author  = 'Masterpotato'
 $script:DataDir = Join-Path $env:LOCALAPPDATA 'WinFPS'
 $script:Undo    = New-Object System.Collections.ArrayList
 $script:DryLog  = $null
-$script:MadeBackupScheme = $false
 
 $osInfo = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
 $script:OSBuild = if ($osInfo) { [int]$osInfo.BuildNumber } else { 0 }
@@ -147,27 +146,35 @@ function PowerSetting-Get {
     } catch { return $null }
 }
 
-function PowerCfg-InitBackup {
-    if ($script:MadeBackupScheme -or $DryRun) { return }
-    $cur = Get-ActiveSchemeGuid
-    if (-not $cur) { return }
-    $new = [guid]::NewGuid().ToString()
-    $null = powercfg -duplicatescheme $cur $new 2>$null
-    Add-Undo -Type 'Cmd' -Undo "powercfg /setactive $cur; powercfg /delete $new 2>`$null"
-    $script:MadeBackupScheme = $true
-    Note "已复制一份电源方案作备份，还原时切回原方案并删掉副本"
-}
-
 function PowerCfg-Set {
     param([string]$Sub, [string]$Setting, [string]$Value)
     if ($DryRun) {
         DryNote "powercfg $Sub / $Setting = $Value"
         return
     }
-    PowerCfg-InitBackup
+    $old = PowerSetting-Get $Sub $Setting
+    if ($null -eq $old) { throw "读不到该项原值，不敢改，跳过: $Setting" }
     $null = powercfg /setacvalueindex SCHEME_CURRENT $Sub $Setting $Value 2>$null
     if ($LASTEXITCODE -ne 0) { throw "powercfg 不支持该项: $Setting" }
     $null = powercfg /setactive SCHEME_CURRENT 2>$null
+    Add-Undo -Type 'Cmd' -Undo "powercfg /setacvalueindex SCHEME_CURRENT $Sub $Setting $old; powercfg /setactive SCHEME_CURRENT"
+}
+
+function Get-GameDirs {
+    $c = @()
+    if ($GamePath) { $c += $GamePath }
+    $c += @(
+        'C:\Program Files (x86)\Steam\steamapps\common'
+        'C:\Program Files\Steam\steamapps\common'
+        'D:\SteamLibrary\steamapps\common'
+        'E:\SteamLibrary\steamapps\common'
+        'C:\Program Files\Epic Games'
+        'D:\Epic Games'
+        'C:\Program Files\Riot Games'
+        'C:\Program Files\WeGameApps'
+        'D:\WeGameApps'
+    )
+    return @($c | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
 }
 
 $script:Actions = @(
@@ -320,34 +327,31 @@ $script:Actions = @(
     [pscustomobject]@{
         Id='defender'; Title='给游戏目录加杀软排除'; Profiles=@('aaa'); Impact=3; Risk='低'; Laptop=''
         Desc='防止实时扫描在加载贴图/着色器时造成卡顿尖峰'
-        Test={ $false }
+        Test={
+            $dirs = @(Get-GameDirs)
+            if ($dirs.Count -eq 0) { return '没找到 Steam / Epic 等常见游戏目录，跳过' }
+            try {
+                $ex = @((Get-MpPreference).ExclusionPath)
+                if ($ex.Count -gt 0 -and $ex[0] -match 'administrator|管理员') { return '要管理员权限才能读排除列表' }
+                foreach ($d in $dirs) { if ($ex -contains $d) { return $true } }
+            } catch { }
+            return $false
+        }
         Apply={
             if ($DryRun) { DryNote 'Add-MpPreference -ExclusionPath <游戏目录>'; return }
             if (-not (Test-Admin)) { throw '需要管理员权限' }
-            $cands = @()
-            if ($GamePath) { $cands += $GamePath }
-            $cands += @(
-                'C:\Program Files (x86)\Steam\steamapps\common'
-                'C:\Program Files\Steam\steamapps\common'
-                'D:\SteamLibrary\steamapps\common'
-                'E:\SteamLibrary\steamapps\common'
-                'C:\Program Files\Epic Games'
-                'D:\Epic Games'
-                'C:\Program Files\Riot Games'
-                'C:\Program Files\WeGameApps'
-                'D:\WeGameApps'
-            )
+            $cands = @(Get-GameDirs)
             $existing = @()
-            try { $existing = (Get-MpPreference).ExclusionPath } catch { }
+            try { $existing = @((Get-MpPreference).ExclusionPath) } catch { }
             $added = @()
             foreach ($c in $cands) {
-                if ((Test-Path -LiteralPath $c) -and ($existing -notcontains $c)) {
+                if ($existing -notcontains $c) {
                     Add-MpPreference -ExclusionPath $c -ErrorAction SilentlyContinue
                     $added += $c
                     Note "已排除: $c"
                 }
             }
-            if ($added.Count -eq 0) { throw '没找到可排除的游戏目录，请用 -GamePath 指定' }
+            if ($added.Count -eq 0) { throw '目录已在排除列表里' }
             $list = ($added | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join ','
             Add-Undo -Type 'Cmd' -Undo "foreach (`$x in @($list)) { Remove-MpPreference -ExclusionPath `$x -ErrorAction SilentlyContinue }"
         }
@@ -434,9 +438,13 @@ function Invoke-Action {
     $label = $Act.Title
     $script:DryLog = New-Object System.Collections.ArrayList
     try {
-        $already = $false
-        try { $already = [bool](& $Act.Test) } catch { $already = $false }
-        if ($already) {
+        $probe = $false
+        try { $probe = & $Act.Test } catch { $probe = $false }
+        if ($probe -is [string]) {
+            Write-Host ("  " + (Paint '·' '38;5;244') + "  $label  " + (Paint $probe '38;5;244'))
+            return 'skip-ok'
+        }
+        if ([bool]$probe) {
             Write-Host ("  " + (Paint '·' '38;5;244') + "  $label  " + (Paint '已是这个状态，跳过' '38;5;244'))
             return 'skip-ok'
         }
@@ -641,8 +649,9 @@ function Invoke-Revert {
     if (-not $File -and $files.Count -eq 0) { Warn '没有找到任何备份，说明这台机器还没被优化过。'; return }
 
     if (-not $File) {
-        if ($files.Count -eq 1) {
+        if ($files.Count -eq 1 -or $Yes) {
             $File = $files[0].FullName
+            if ($files.Count -gt 1) { Note "多个备份，按 -Yes 直接取最新的：$($files[0].Name)" }
         } else {
             Head '选择要还原的备份'
             for ($i = 0; $i -lt $files.Count; $i++) {

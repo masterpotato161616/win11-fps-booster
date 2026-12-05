@@ -62,6 +62,6 @@
 }
 ```
 
-还原倒序执行。`Existed` 是 false 的直接删，否则按原类型写回原值。powercfg 类的改动靠提前复制一份电源方案，回滚时切回原方案再删掉副本。
+还原倒序执行。`Existed` 是 false 的直接删，否则按原类型写回原值。电源子项记的是改之前的 `ACSettingIndex`，还原时写回原值；读不到原值就不改这一项，宁可跳过也不留无法还原的改动。
 
 电源子项（无线省电、USB 休眠、PCIe 链路、核心停泊）的当前值从 `HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\<方案>\<子组>\<设置>\ACSettingIndex` 读，不走 `powercfg /query`，避免解析中文输出。
