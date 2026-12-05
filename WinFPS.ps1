@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet('menu','net','aaa','all','check','revert','backups')]
+    [ValidateSet('menu','net','aaa','all','check','revert','backups','ram','disk')]
     [string]$Mode = 'menu',
     [switch]$DryRun,
     [switch]$Yes,
@@ -8,13 +8,14 @@ param(
     [string]$Backup,
     [string]$GamePath,
     [switch]$NoColor,
-    [switch]$ListBackups
+    [switch]$ListBackups,
+    [switch]$Recycle
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$script:Version = '1.1.1'
+$script:Version = '1.2.0'
 $script:Author  = 'Masterpotato'
 $script:DataDir = Join-Path $env:LOCALAPPDATA 'WinFPS'
 $script:Undo    = New-Object System.Collections.ArrayList
@@ -433,6 +434,252 @@ foreach ($a in $script:Actions) {
     if ($a.Id -eq 'hags') { $a.MinBuild = 19041 }
 }
 
+function Format-Size {
+    param([double]$Bytes)
+    if ($Bytes -ge 1GB) { return ('{0:N2} GB' -f ($Bytes / 1GB)) }
+    if ($Bytes -ge 1MB) { return ('{0:N1} MB' -f ($Bytes / 1MB)) }
+    if ($Bytes -ge 1KB) { return ('{0:N0} KB' -f ($Bytes / 1KB)) }
+    return "$Bytes B"
+}
+
+function Get-RamInfo {
+    $os = Get-CimInstance Win32_OperatingSystem
+    $total = [math]::Round($os.TotalVisibleMemorySize / 1KB)
+    $free  = [math]::Round($os.FreePhysicalMemory / 1KB)
+    return [pscustomobject]@{
+        TotalMB  = $total
+        FreeMB   = $free
+        UsedPct  = if ($total -gt 0) { [math]::Round(($total - $free) / $total * 100) } else { 0 }
+    }
+}
+
+function Clear-WorkingSet {
+    if (-not ('WinFpsMem' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class WinFpsMem {
+    [DllImport("psapi.dll")] public static extern bool EmptyWorkingSet(IntPtr hProcess);
+    [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+}
+'@
+    }
+    $touched = 0
+    $denied = 0
+    foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+        try {
+            $h = [WinFpsMem]::OpenProcess(0x0500, $false, $p.Id)
+            if ($h -ne [IntPtr]::Zero) {
+                $null = [WinFpsMem]::EmptyWorkingSet($h)
+                $null = [WinFpsMem]::CloseHandle($h)
+                $touched++
+            } else { $denied++ }
+        } catch { $denied++ }
+    }
+    return [pscustomobject]@{ Touched = $touched; Denied = $denied }
+}
+
+function Invoke-RamClean {
+    Head '当前内存占用'
+    $before = Get-RamInfo
+    Get-Process -ErrorAction SilentlyContinue |
+        Sort-Object WorkingSet64 -Descending |
+        Select-Object -First 8 |
+        ForEach-Object {
+            $mb = [math]::Round($_.WorkingSet64 / 1MB)
+            Write-Host ("     {0,-26} {1,7} MB" -f $_.ProcessName, $mb)
+        }
+    Write-Host ''
+    Write-Host ("     可用 {0} / {1}   已用 {2}%" -f (Format-Size ($before.FreeMB * 1MB)), (Format-Size ($before.TotalMB * 1MB)), $before.UsedPct)
+
+    if ($DryRun) { Note '演练模式，没有动任何进程。'; return }
+    if (-not $Yes) {
+        $ans = Read-Host "`n    把各进程的工作集压回页面文件？[Y/n]"
+        if ($ans -and $ans -notmatch '^[Yy]') { Warn '已取消'; return }
+    }
+
+    $r = Clear-WorkingSet
+    Start-Sleep -Milliseconds 700
+    $after = Get-RamInfo
+    $delta = $after.FreeMB - $before.FreeMB
+
+    Head '回收结果'
+    Write-Host ("     处理进程 {0} 个，没权限跳过 {1} 个" -f $r.Touched, $r.Denied)
+    Write-Host ("     可用内存 {0} → {1}   {2}" -f (Format-Size ($before.FreeMB * 1MB)), (Format-Size ($after.FreeMB * 1MB)), (Paint ("+$(Format-Size ($delta * 1MB))") '38;5;42'))
+    Write-Host ''
+    Note '这部分内存不是凭空多了，是把进程的物理页压到页面文件里，用的时候还要读回来。'
+    Note '开游戏前做这个没什么意义，反而可能因为缺页让头几十秒更卡。适合关掉一堆程序之后'
+    Note '想马上把内存还给系统，或者内存小的机器准备开大软件之前。'
+}
+
+function Get-DirSize {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -ErrorAction SilentlyContinue)) { return 0 }
+    $sum = 0
+    try {
+        foreach ($f in @(Get-ChildItem -LiteralPath $Path -Recurse -Force -File -ErrorAction SilentlyContinue)) {
+            $sum += $f.Length
+        }
+    } catch { }
+    return $sum
+}
+
+function Get-CleanTargets {
+    $sys = $env:SystemRoot
+    $list = @(
+        [pscustomobject]@{ Name = '用户临时文件'; Path = $env:TEMP; Kind = 'dir'; NeedAdmin = $false }
+        [pscustomobject]@{ Name = '系统临时文件'; Path = "$sys\Temp"; Kind = 'dir'; NeedAdmin = $true }
+        [pscustomobject]@{ Name = 'Windows 更新缓存'; Path = "$sys\SoftwareDistribution\Download"; Kind = 'dir'; NeedAdmin = $true; Service = 'wuauserv' }
+        [pscustomobject]@{ Name = '传递优化缓存'; Path = "$sys\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization"; Kind = 'dir'; NeedAdmin = $true }
+        [pscustomobject]@{ Name = '崩溃转储'; Path = "$sys\Minidump"; Kind = 'dir'; NeedAdmin = $true }
+        [pscustomobject]@{ Name = '错误报告'; Path = "$env:ProgramData\Microsoft\Windows\WER\ReportQueue"; Kind = 'dir'; NeedAdmin = $true }
+        [pscustomobject]@{ Name = '缩略图缓存'; Path = "$env:LOCALAPPDATA\Microsoft\Windows\Explorer"; Kind = 'thumbs'; NeedAdmin = $false }
+    )
+    return $list
+}
+
+function Get-CleanReport {
+    $rows = @()
+    foreach ($t in (Get-CleanTargets)) {
+        $size = 0
+        if ($t.Kind -eq 'thumbs') {
+            if (Test-Path -LiteralPath $t.Path -ErrorAction SilentlyContinue) {
+                foreach ($f in @(Get-ChildItem -LiteralPath $t.Path -Filter 'thumbcache_*.db' -Force -ErrorAction SilentlyContinue)) { $size += $f.Length }
+            }
+        } else {
+            $size = Get-DirSize $t.Path
+        }
+        $rows += [pscustomobject]@{ Target = $t; Size = $size }
+    }
+    if (Test-Path "$env:SystemRoot\MEMORY.DMP") {
+        $dmp = Get-Item "$env:SystemRoot\MEMORY.DMP" -Force -ErrorAction SilentlyContinue
+        if ($dmp) { $rows += [pscustomobject]@{ Target = [pscustomobject]@{ Name = '内存转储文件'; Path = $dmp.FullName; Kind = 'file'; NeedAdmin = $true }; Size = $dmp.Length } }
+    }
+    $rb = 0
+    try {
+        $rbPath = Join-Path $env:SystemDrive '$Recycle.Bin'
+        $rb = Get-DirSize $rbPath
+    } catch { }
+    $rows += [pscustomobject]@{ Target = [pscustomobject]@{ Name = '回收站'; Path = $null; Kind = 'recycle'; NeedAdmin = $false }; Size = $rb }
+    return $rows
+}
+
+function Invoke-DiskClean {
+    $drive = $env:SystemDrive
+    $vol = Get-Volume -DriveLetter $drive.TrimEnd(':') -ErrorAction SilentlyContinue
+    $freeBefore = if ($vol) { $vol.SizeRemaining } else { 0 }
+
+    Head "扫描 $drive 盘"
+    $rows = @(Get-CleanReport)
+    $total = ($rows | Measure-Object -Property Size -Sum).Sum
+
+    Write-Host ''
+    foreach ($r in $rows) {
+        if ($r.Size -le 0) { continue }
+        $flag = if ($r.Target.NeedAdmin -and -not (Test-Admin)) { '需要管理员' } else { '' }
+        Write-Host ("     {0,-18} {1,10}   {2}" -f $r.Target.Name, (Format-Size $r.Size), (Paint $flag '38;5;214'))
+    }
+    Write-Host ''
+    $rbRow = $rows | Where-Object { $_.Target.Kind -eq 'recycle' } | Select-Object -First 1
+    $rbSize = if ($rbRow) { $rbRow.Size } else { 0 }
+    $actionable = $total - $rbSize
+    if ($rbSize -gt 0) {
+        Write-Host ("     合计 " + (Paint (Format-Size $total) '1;38;5;42') + "，其中回收站 " + (Format-Size $rbSize) + "（默认不清）")
+        Write-Host ("     缓存类可清 " + (Format-Size $actionable))
+    } else {
+        Write-Host ("     合计可释放 " + (Paint (Format-Size $total) '1;38;5;42'))
+    }
+    if ($freeBefore -gt 0) { Write-Host ("     当前剩余 " + (Format-Size $freeBefore)) }
+
+    $doRecycle = $false
+    if ($rbSize -gt 0) {
+        if ($Recycle) { $doRecycle = $true }
+        elseif (-not $Yes -and -not $DryRun) {
+            Write-Host ''
+            Note '回收站里是你自己删掉的东西，默认不动。'
+            $a2 = Read-Host '    连回收站一起清？[y/N]'
+            if ($a2 -match '^[Yy]') { $doRecycle = $true }
+        }
+    }
+
+    $stale = Join-Path $env:SystemDrive 'Windows.old'
+    if (Test-Path -LiteralPath $stale -ErrorAction SilentlyContinue) {
+        $s = Get-DirSize $stale
+        Write-Host ''
+        Warn "还有 Windows.old 占 $([math]::Round($s/1MB)) MB，这个脚本不碰。确认不打算回滚系统版本的话，用「设置 → 系统 → 存储 → 清理建议」删。"
+    }
+
+    if ($total -le 0) { Note '没有可清理的内容'; return }
+    if ($DryRun) { Note '演练模式，什么都没删。去掉 -DryRun 才会真删。'; return }
+    if (-not $Yes) {
+        Write-Host ''
+        Warn '删掉的文件找不回来，这里没有撤销。'
+        $ans = Read-Host "    确认清理？[y/N]"
+        if ($ans -notmatch '^[Yy]') { Warn '已取消'; return }
+    }
+
+    Head '清理'
+    $freedTotal = 0
+    $failTotal = 0
+    foreach ($r in $rows) {
+        $t = $r.Target
+        if ($t.Kind -eq 'recycle') {
+            if (-not $doRecycle) {
+                Write-Host ("  " + (Paint '·' '38;5;244') + "  回收站跳过（$(Format-Size $r.Size)），要清加 -Recycle")
+                continue
+            }
+            try {
+                Clear-RecycleBin -Force -ErrorAction SilentlyContinue
+                Write-Host ("  " + (Paint '✔' '38;5;42') + "  清空回收站")
+                $freedTotal += $r.Size
+            } catch { $failTotal++ }
+            continue
+        }
+        if (-not (Test-Path -LiteralPath $t.Path -ErrorAction SilentlyContinue)) { continue }
+        $freed = 0; $fail = 0
+        $svcName = if ($t.PSObject.Properties['Service']) { $t.Service } else { $null }
+        $svc = $null
+        if ($svcName) {
+            $svc = Get-Service $svcName -ErrorAction SilentlyContinue
+            if ($svc -and $svc.Status -eq 'Running') { Stop-Service $svcName -Force -ErrorAction SilentlyContinue }
+        }
+        if ($t.Kind -eq 'file') {
+            try { $freed += (Get-Item $t.Path -Force).Length; Remove-Item -LiteralPath $t.Path -Force -ErrorAction Stop }
+            catch { $fail++ }
+        }
+        elseif ($t.Kind -eq 'thumbs') {
+            foreach ($f in @(Get-ChildItem -LiteralPath $t.Path -Filter 'thumbcache_*.db' -Force -ErrorAction SilentlyContinue)) {
+                try { $freed += $f.Length; Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop } catch { $fail++ }
+            }
+        }
+        else {
+            foreach ($i in @(Get-ChildItem -LiteralPath $t.Path -Force -ErrorAction SilentlyContinue)) {
+                $sz = if ($i.PSIsContainer) { Get-DirSize $i.FullName } else { $i.Length }
+                try { Remove-Item -LiteralPath $i.FullName -Recurse -Force -ErrorAction Stop; $freed += $sz }
+                catch { $fail++ }
+            }
+        }
+        if ($svcName -and $svc -and $svc.Status -ne 'Stopped') { Start-Service $svcName -ErrorAction SilentlyContinue }
+        $freedTotal += $freed
+        $failTotal += $fail
+        if ($freed -gt 0) {
+            $tail = if ($fail -gt 0) { (Paint "  $fail 个文件被占用跳过" '38;5;244') } else { '' }
+            Write-Host ("  " + (Paint '✔' '38;5;42') + ("  {0}  {1}{2}" -f $t.Name, (Format-Size $freed), $tail))
+        } elseif ($fail -gt 0) {
+            $why = if (-not (Test-Admin)) { '要管理员权限' } else { '文件全被占用' }
+            Write-Host ("  " + (Paint '·' '38;5;244') + ("  {0}  跳过（{1}）" -f $t.Name, $why))
+        }
+    }
+
+    $vol2 = Get-Volume -DriveLetter $drive.TrimEnd(':') -ErrorAction SilentlyContinue
+    $freeAfter = if ($vol2) { $vol2.SizeRemaining } else { 0 }
+    Write-Host ''
+    Write-Host ("     释放 {0}，C 盘剩余 {1} → {2}" -f (Paint (Format-Size $freedTotal) '1;38;5;42'), (Format-Size $freeBefore), (Format-Size $freeAfter))
+    if ($failTotal -gt 0) { Note "$failTotal 个文件正在被占用，跳过，不影响其他。" }
+    if (-not (Test-Admin)) { Note '有些目录要管理员权限才能清，双击启动器跑一遍能多清一些。' }
+}
+
 function Invoke-Action {
     param($Act)
     $label = $Act.Title
@@ -714,6 +961,8 @@ function Show-Menu {
     Write-Host ("   " + (Paint '[5]' '38;5;81') + "  一键还原     " + (Paint '回到优化之前的原始状态' '38;5;244'))
     $advCount = @($script:Actions | Where-Object { $_.Advanced }).Count
     Write-Host ("   " + (Paint '[6]' '38;5;81') + "  高级选项     " + (Paint "含 $advCount 项有取舍的改动，默认不选" '38;5;179'))
+    Write-Host ("   " + (Paint '[7]' '38;5;81') + "  清理内存     " + (Paint '把进程工作集压回页面文件，会掉帧，开游戏前别用' '38;5;244'))
+    Write-Host ("   " + (Paint '[8]' '38;5;81') + "  清理 C 盘    " + (Paint '先扫描再确认，列出每一项能释放多少' '38;5;244'))
     Write-Host ("   " + (Paint '[0]' '38;5;81') + "  退出")
     Write-Host ''
     if ($laptop) { Note '检测到笔记本：会耗电的项目已自动跳过，可以在高级选项里强行打开。' }
@@ -847,9 +1096,14 @@ if ($Mode -eq 'menu') {
         '4' { Get-HealthReport | Out-Null }
         '5' { Invoke-Revert }
         '6' { Run-Advanced }
+        '7' { Invoke-RamClean }
+        '8' { Invoke-DiskClean }
         default { Write-Host ''; Note '再见。'; }
     }
     return
 }
+
+if ($Mode -eq 'ram') { Invoke-RamClean; return }
+if ($Mode -eq 'disk') { Invoke-DiskClean; return }
 
 Run-Profile $Mode

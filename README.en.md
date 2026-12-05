@@ -22,6 +22,8 @@ Menu:
 | 4 | report only, changes nothing |
 | 5 | undo |
 | 6 | advanced |
+| 7 | free memory |
+| 8 | clean C: drive |
 
 Reboot once afterwards. GPU scheduling needs it.
 
@@ -43,6 +45,24 @@ Same machine after the full preset:
 
 ![after](docs/preview-after.png)
 
+## Free memory
+
+Menu 7. Prints the top memory consumers and available RAM, trims every process working set, then prints available RAM again.
+
+This machine went 6.51 GB to 7.96 GB. That is not extra memory — the pages were pushed to the pagefile and will be faulted back in when used. Running it right before a game doesn't help and can make the first minute stutter. It's for after you close a pile of apps and want the RAM back now.
+
+## Clean C: drive
+
+Menu 8. Scan, list, confirm, delete, then report what was actually freed.
+
+Cleans temp files, Windows Update cache, delivery optimization cache, thumbnail cache, crash dumps, error reports.
+
+Does not touch `Windows.old` (size is reported only), program folders, your documents, or restore points.
+
+The recycle bin is a separate question because it holds things you deleted on purpose. On the CLI you have to pass `-Recycle`.
+
+Full list in [docs/CLEAN.md](docs/CLEAN.md).
+
 ## CLI
 
 ```powershell
@@ -54,6 +74,9 @@ Same machine after the full preset:
 .\WinFPS.ps1 -Mode all -DryRun
 .\WinFPS.ps1 -Mode aaa -GamePath "D:\Games\xxx\game.exe"
 .\WinFPS.ps1 -Mode revert
+.\WinFPS.ps1 -Mode ram
+.\WinFPS.ps1 -Mode disk
+.\WinFPS.ps1 -Mode disk -Recycle
 ```
 
 `-DryRun` prints what would change and writes nothing. No dependencies, the PowerShell 5.1 that ships with Windows 11 is enough.
