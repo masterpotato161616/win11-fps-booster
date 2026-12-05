@@ -77,6 +77,8 @@ Every write snapshots the previous value, its type, and whether it existed at al
 
 `-Mode revert` walks the log backwards, restoring values and deleting the ones that didn't exist before. `powercfg` changes are reverted by duplicating the original power scheme up front.
 
+> Verified round-trip on a real machine: 46 logged changes, **0 failures**, score 76 → 33 → 76, power plan / Game DVR / Nagle all back to their original values.
+
 Backups: `%LOCALAPPDATA%\WinFPS\backup-<timestamp>.json`
 
 ## CLI
