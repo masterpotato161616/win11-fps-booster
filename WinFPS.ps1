@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$script:Version = '1.4.0'
+$script:Version = '1.4.1'
 $script:Author  = 'Masterpotato'
 $script:DataDir = Join-Path $env:LOCALAPPDATA 'WinFPS'
 $script:Undo    = New-Object System.Collections.ArrayList
@@ -226,7 +226,7 @@ function Get-GameDirs {
 
 $script:Actions = @(
     [pscustomobject]@{
-        Id='power'; Title='电源计划 → 卓越性能'; Profiles=@('net','aaa'); Impact=4; Risk='低'; Laptop='耗电增加'
+        Id='power'; Title='电源计划 → 卓越性能'; Profiles=@('net','aaa'); Impact=4; Risk='低'
         Desc='把处理器从节能档拉到满血，减少帧率波动'
         Test={ (Get-ActiveSchemeGuid) -in @('8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c','e9a42b02-d5df-448d-aa00-03f14749eb61') }
         Apply={
@@ -247,7 +247,7 @@ $script:Actions = @(
         }
     }
     [pscustomobject]@{
-        Id='gamedvr'; Title='关闭游戏录制后台'; Profiles=@('net','aaa'); Impact=4; Risk='低'; Laptop=''
+        Id='gamedvr'; Title='关闭游戏录制后台'; Profiles=@('net','aaa'); Impact=4; Risk='低'
         Desc='Game DVR 会在后台持续录制，实测吃掉 5-10% 帧率'
         Test={ (Reg-Get 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled') -eq 0 }
         Apply={
@@ -257,7 +257,7 @@ $script:Actions = @(
         }
     }
     [pscustomobject]@{
-        Id='fse'; Title='强制游戏走独占全屏'; Profiles=@('net','aaa'); Impact=3; Risk='低'; Laptop=''
+        Id='fse'; Title='强制游戏走独占全屏'; Profiles=@('net','aaa'); Impact=3; Risk='低'
         Desc='绕过 Win11 的「全屏优化」合成层，降低画面延迟'
         Test={ (Reg-Get 'HKCU:\System\GameConfigStore' 'GameDVR_FSEBehaviorMode') -eq 2 }
         Apply={
@@ -268,13 +268,13 @@ $script:Actions = @(
         }
     }
     [pscustomobject]@{
-        Id='priority'; Title='前台程序优先拿 CPU'; Profiles=@('net','aaa'); Impact=2; Risk='低'; Laptop=''
+        Id='priority'; Title='前台程序优先拿 CPU'; Profiles=@('net','aaa'); Impact=2; Risk='低'
         Desc='Win32PrioritySeparation=26，前台进程获得更长 CPU 时间片'
         Test={ (Reg-Get 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' 'Win32PrioritySeparation') -eq 26 }
         Apply={ Reg-Set 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' 'Win32PrioritySeparation' 26 'DWord' }
     }
     [pscustomobject]@{
-        Id='mmcss'; Title='MMCSS 游戏任务提权'; Profiles=@('net','aaa'); Impact=2; Risk='低'; Laptop=''
+        Id='mmcss'; Title='MMCSS 游戏任务提权'; Profiles=@('net','aaa'); Impact=2; Risk='低'
         Desc='让 Windows 音频/调度子系统把游戏当作高优先级任务'
         Test={ (Reg-Get 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' 'Scheduling Category') -eq 'High' }
         Apply={
@@ -287,19 +287,19 @@ $script:Actions = @(
         }
     }
     [pscustomobject]@{
-        Id='visual'; Title='关闭系统动画特效'; Profiles=@('net','aaa'); Impact=1; Risk='低'; Laptop=''
+        Id='visual'; Title='关闭系统动画特效'; Profiles=@('net','aaa'); Impact=1; Risk='低'
         Desc='桌面动画会占用 GPU 合成资源，关掉更跟手'
         Test={ (Reg-Get 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects' 'VisualFXSetting') -eq 2 }
         Apply={ Reg-Set 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects' 'VisualFXSetting' 2 'DWord' }
     }
     [pscustomobject]@{
-        Id='bgapps'; Title='关闭后台应用常驻'; Profiles=@('net','aaa'); Impact=2; Risk='低'; Laptop=''
+        Id='bgapps'; Title='关闭后台应用常驻'; Profiles=@('net','aaa'); Impact=2; Risk='低'
         Desc='商店应用不再在后台偷吃 CPU 和内存'
         Test={ (Reg-Get 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' 'GlobalUserDisabled') -eq 1 }
         Apply={ Reg-Set 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' 'GlobalUserDisabled' 1 'DWord' }
     }
     [pscustomobject]@{
-        Id='mouse'; Title='关闭鼠标加速'; Profiles=@('net'); Impact=3; Risk='低'; Laptop=''
+        Id='mouse'; Title='关闭鼠标加速'; Profiles=@('net'); Impact=3; Risk='低'
         Desc='去掉指针精度带来的加速曲线，瞄准更线性（FPS/MOBA 刚需）'
         Test={ (Reg-Get 'HKCU:\Control Panel\Mouse' 'MouseSpeed') -eq '0' }
         Apply={
@@ -309,7 +309,7 @@ $script:Actions = @(
         }
     }
     [pscustomobject]@{
-        Id='nagle'; Title='关闭 TCP Nagle 算法'; Profiles=@('net'); Impact=3; Risk='低'; Laptop=''
+        Id='nagle'; Title='关闭 TCP Nagle 算法'; Profiles=@('net'); Impact=3; Risk='低'
         Desc='小包不再攒批发送，网游延迟抖动明显下降'
         Test={
             $ok = $true
@@ -330,19 +330,19 @@ $script:Actions = @(
         }
     }
     [pscustomobject]@{
-        Id='netthrottle'; Title='解除系统网络节流'; Profiles=@('net'); Impact=2; Risk='低'; Laptop=''
+        Id='netthrottle'; Title='解除系统网络节流'; Profiles=@('net'); Impact=2; Risk='低'
         Desc='Windows 默认为多媒体保留带宽并限制网络包处理频率'
         Test={ (Reg-Get 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' 'NetworkThrottlingIndex') -eq -1 }
         Apply={ Reg-Set 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' 'NetworkThrottlingIndex' -1 'DWord' }
     }
     [pscustomobject]@{
-        Id='delivery'; Title='关闭更新 P2P 上传'; Profiles=@('net'); Impact=2; Risk='低'; Laptop=''
+        Id='delivery'; Title='关闭更新 P2P 上传'; Profiles=@('net'); Impact=2; Risk='低'
         Desc='传递优化会占用上行带宽，直接影响网游延迟'
         Test={ (Reg-Get 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DeliveryOptimization\Config' 'DODownloadMode') -eq 0 }
         Apply={ Reg-Set 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DeliveryOptimization\Config' 'DODownloadMode' 0 'DWord' }
     }
     [pscustomobject]@{
-        Id='wifi'; Title='无线网卡满功率 + 关 USB 休眠'; Profiles=@('net'); Impact=2; Risk='低'; Laptop='笔记本用电池时更耗电'
+        Id='wifi'; Title='无线网卡满功率 + 关 USB 休眠'; Profiles=@('net'); Impact=2; Risk='低'
         Desc='网卡不再为省电降功率，鼠标键盘不会被系统挂起'
         Test={ (PowerSetting-Get '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1' '12bbebe6-58d6-4636-95bb-3217ef867c1a') -eq 0 -and (PowerSetting-Get '2a737441-1930-4402-8d77-b2bebba308a3' '48e6b7a6-50f5-4782-a5d4-53bb8f07e226') -eq 0 }
         Apply={
@@ -351,7 +351,7 @@ $script:Actions = @(
         }
     }
     [pscustomobject]@{
-        Id='stickykeys'; Title='关掉粘滞键等辅助快捷键'; Profiles=@('net'); Impact=2; Risk='低'; Laptop=''
+        Id='stickykeys'; Title='关掉粘滞键等辅助快捷键'; Profiles=@('net'); Impact=2; Risk='低'
         Desc='连按五次 Shift 会弹粘滞键提示，游戏里正打着突然跳出桌面就是它'
         Test={ (Reg-Get 'HKCU:\Control Panel\Accessibility\StickyKeys' 'Flags') -eq '506' -and (Reg-Get 'HKCU:\Control Panel\Accessibility\ToggleKeys' 'Flags') -eq '58' }
         Apply={
@@ -361,13 +361,13 @@ $script:Actions = @(
         }
     }
     [pscustomobject]@{
-        Id='sysresp'; Title='MMCSS 少留 CPU 给后台'; Profiles=@('net'); Impact=1; Risk='低'; Laptop=''
+        Id='sysresp'; Title='MMCSS 少留 CPU 给后台'; Profiles=@('net'); Impact=1; Risk='低'
         Desc='默认给非多媒体任务留 20% 的调度预算，降到 10% 让游戏和音频多分一点'
         Test={ (Reg-Get 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' 'SystemResponsiveness') -eq 10 }
         Apply={ Reg-Set 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' 'SystemResponsiveness' 10 'DWord' }
     }
     [pscustomobject]@{
-        Id='niclat'; Title='关网卡中断裁决和节能以太网'; Profiles=@('net'); Impact=3; Risk='中'; Laptop=''; Advanced=$true
+        Id='niclat'; Title='关网卡中断裁决和节能以太网'; Profiles=@('net'); Impact=3; Risk='中'; Advanced=$true
         Desc='中断合并会攒够一批包才通知 CPU，绿色以太网会让链路进低功耗态，两者都增加延迟。改完网卡会重连一次'
         Test={
             $all = 0; $bad = 0
@@ -400,13 +400,13 @@ $script:Actions = @(
         }
     }
     [pscustomobject]@{
-        Id='pcie'; Title='关闭 PCIe 链路省电'; Profiles=@('net'); Impact=2; Risk='低'; Laptop=''
+        Id='pcie'; Title='关闭 PCIe 链路省电'; Profiles=@('net'); Impact=2; Risk='低'
         Desc='显卡不再频繁进出低功耗状态，减少每帧的唤醒延迟'
         Test={ (PowerSetting-Get '501a4d13-42af-4429-9fd1-a8218c268e20' 'ee12f906-d277-404b-b6da-e5fa1a576df5') -eq 0 }
         Apply={ PowerCfg-Set '501a4d13-42af-4429-9fd1-a8218c268e20' 'ee12f906-d277-404b-b6da-e5fa1a576df5' '0' }
     }
     [pscustomobject]@{
-        Id='parking'; Title='关闭 CPU 核心停泊'; Profiles=@('net'); Impact=2; Risk='中'; Laptop='笔记本强烈建议跳过'
+        Id='parking'; Title='关闭 CPU 核心停泊'; Profiles=@('net'); Impact=2; Risk='中'
         Desc='所有核心保持唤醒，消除「后台核心唤醒」造成的瞬时卡顿'
         Test={ (PowerSetting-Get '54533251-82be-4824-96c1-47b60b740d00' '0cc5b647-c1df-4637-891a-dec35c318583') -ge 100 }
         Apply={
@@ -415,13 +415,13 @@ $script:Actions = @(
         }
     }
     [pscustomobject]@{
-        Id='hags'; Title='开启硬件加速 GPU 调度'; Profiles=@('aaa'); Impact=4; Risk='低'; Laptop=''; Restart=$true
+        Id='hags'; Title='开启硬件加速 GPU 调度'; Profiles=@('aaa'); Impact=4; Risk='低'; Restart=$true
         Desc='GPU 直接管理显存队列，降低 CPU 瓶颈（需重启生效）'
         Test={ (Reg-Get 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' 'HwSchMode') -eq 2 }
         Apply={ Reg-Set 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' 'HwSchMode' 2 'DWord' }
     }
     [pscustomobject]@{
-        Id='defender'; Title='给游戏目录加杀软排除'; Profiles=@('aaa'); Impact=3; Risk='低'; Laptop=''
+        Id='defender'; Title='给游戏目录加杀软排除'; Profiles=@('aaa'); Impact=3; Risk='低'
         Desc='防止实时扫描在加载贴图/着色器时造成卡顿尖峰'
         Test={
             $dirs = @(Get-GameDirs)
@@ -453,7 +453,7 @@ $script:Actions = @(
         }
     }
     [pscustomobject]@{
-        Id='pagefile'; Title='固定虚拟内存大小'; Profiles=@('aaa'); Impact=2; Risk='中'; Laptop=''; Advanced=$true
+        Id='pagefile'; Title='固定虚拟内存大小'; Profiles=@('aaa'); Impact=2; Risk='中'; Advanced=$true
         Desc='避免系统动态扩缩页面文件造成的读取卡顿（内存 32G 以下更明显）'
         Test={ (Get-CimInstance Win32_ComputerSystem).AutomaticManagedPagefile -eq $false }
         Apply={
@@ -475,7 +475,7 @@ $script:Actions = @(
         }
     }
     [pscustomobject]@{
-        Id='sysmain'; Title='关闭 SysMain 预读服务'; Profiles=@('aaa'); Impact=1; Risk='中'; Laptop=''; Advanced=$true
+        Id='sysmain'; Title='关闭 SysMain 预读服务'; Profiles=@('aaa'); Impact=1; Risk='中'; Advanced=$true
         Desc='机械硬盘受益，纯 SSD 机型收益很小，可以不动'
         Test={ (Get-Service SysMain -ErrorAction SilentlyContinue).StartType -eq 'Disabled' }
         Apply={
@@ -489,13 +489,13 @@ $script:Actions = @(
         }
     }
     [pscustomobject]@{
-        Id='hvci'; Title='关闭内存完整性(HVCI)'; Profiles=@('aaa'); Impact=4; Risk='高'; Laptop=''; Advanced=$true; Restart=$true
+        Id='hvci'; Title='关闭内存完整性(HVCI)'; Profiles=@('aaa'); Impact=4; Risk='高'; Advanced=$true; Restart=$true
         Desc='虚拟化安全检查会消耗 3-8% 性能，代价是降低内核防护'
         Test={ (Reg-Get 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' 'Enabled') -eq 0 }
         Apply={ Reg-Set 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' 'Enabled' 0 'DWord' }
     }
     [pscustomobject]@{
-        Id='vbs'; Title='关闭 VBS 虚拟化安全'; Profiles=@('aaa'); Impact=4; Risk='高'; Laptop=''; Advanced=$true; Restart=$true
+        Id='vbs'; Title='关闭 VBS 虚拟化安全'; Profiles=@('aaa'); Impact=4; Risk='高'; Advanced=$true; Restart=$true
         Desc='收益同 HVCI，但会连带关闭 WSL2 / Docker Desktop / 沙盒'
         Test={ ((bcdedit /enum '{current}' | Out-String) -match 'hypervisorlaunchtype\s+Off') }
         Apply={
@@ -508,7 +508,7 @@ $script:Actions = @(
         }
     }
     [pscustomobject]@{
-        Id='fsopt'; Title='关闭指定游戏的全屏优化'; Profiles=@('aaa'); Impact=2; Risk='低'; Laptop=''; Advanced=$true; NeedsPath=$true
+        Id='fsopt'; Title='关闭指定游戏的全屏优化'; Profiles=@('aaa'); Impact=2; Risk='低'; Advanced=$true; NeedsPath=$true
         Desc='针对单个 exe 关闭系统合成，需要指定游戏主程序路径'
         Test={ $false }
         Apply={
@@ -523,7 +523,6 @@ $script:Actions = @(
 foreach ($a in $script:Actions) {
     if (-not $a.PSObject.Properties['Restart'])  { $a | Add-Member -NotePropertyName Restart -NotePropertyValue $false }
     if (-not $a.PSObject.Properties['Advanced']) { $a | Add-Member -NotePropertyName Advanced -NotePropertyValue $false }
-    if (-not $a.PSObject.Properties['Laptop'])   { $a | Add-Member -NotePropertyName Laptop -NotePropertyValue '' }
     if (-not $a.PSObject.Properties['NeedsPath']) { $a | Add-Member -NotePropertyName NeedsPath -NotePropertyValue $false }
     if (-not $a.PSObject.Properties['MinBuild']) { $a | Add-Member -NotePropertyName MinBuild -NotePropertyValue 0 }
     if ($a.Id -eq 'hags') { $a.MinBuild = 19041 }
@@ -1051,7 +1050,6 @@ function Invoke-Revert {
 }
 
 function Show-Menu {
-    $laptop = Test-IsLaptop
     Write-Host ''
     Write-Host ("   " + (Paint '请选择（输入数字，回车）' '1;38;5;252'))
     Write-Host ''
@@ -1066,7 +1064,7 @@ function Show-Menu {
     Write-Host ("   " + (Paint '[8]' '38;5;81') + "  清理 C 盘    " + (Paint '先扫描再确认，列出每一项能释放多少' '38;5;244'))
     Write-Host ("   " + (Paint '[0]' '38;5;81') + "  退出")
     Write-Host ''
-    if ($laptop) { Note '检测到笔记本：会耗电的项目已自动跳过，可以在高级选项里强行打开。' }
+    if (Test-IsLaptop) { Note '笔记本和台式机跑同一套。插电时用，用电池时这些设置会让续航明显变短。' }
     $ans = Read-Host '   你的选择'
     return $ans
 }
@@ -1077,7 +1075,6 @@ function Run-Profile {
         if (Request-Elevation $Profile) { return }
         return
     }
-    $laptop = Test-IsLaptop
     $want = switch ($Profile) {
         'net' { @('net') }
         'aaa' { @('aaa') }
@@ -1090,9 +1087,7 @@ function Run-Profile {
         (-not $a.NeedsPath -or $GamePath) -and
         ($script:OSBuild -ge $a.MinBuild)
     })
-    if ($laptop) {
-        $targets = @($targets | Where-Object { -not ($_.Laptop -match '强烈建议跳过') })
-    }
+
 
     $title = switch ($Profile) { 'net' { '网游模式' } 'aaa' { '3A 模式' } 'all' { '全量优化' } }
     Head "$title  ·  共 $($targets.Count) 项"

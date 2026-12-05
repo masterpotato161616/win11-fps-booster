@@ -33,7 +33,7 @@ Most of those scripts disable a screen of services you don't recognise, delete r
 | What changed | Black box | Every registry path and value printed |
 | Rollback | None | Full backup, one command |
 | Justification | Cargo cult bundle | Each item labelled with impact and risk |
-| Laptops | Desktop settings copied over | Detected, battery-draining items skipped |
+| Device parity | Desktop settings copied onto laptops | Same set on both, nothing skipped by device type |
 | Defender | Often disabled | Never. Game folder exclusions only |
 | Services | Often deleted | Never. Startup type at most |
 
@@ -66,7 +66,7 @@ First time: pick 3, reboot once.
 
 **Both presets:** power plan to Ultimate Performance (falls back to High Performance when the system doesn't expose it), Game DVR off, forced exclusive fullscreen, foreground CPU priority, MMCSS game task priority, system animations off, background apps off.
 
-**Online games:** mouse acceleration off, TCP Nagle off, network throttling off, delivery optimization upload off, Wi-Fi full power and USB selective suspend off, PCIe link power saving off, CPU core parking off (skipped on laptops).
+**Online games:** mouse acceleration off, TCP Nagle off, network throttling off, delivery optimization upload off, Wi-Fi full power and USB selective suspend off, PCIe link power saving off, CPU core parking off. Laptops get the same set — it just costs more battery.
 
 **Single-player:** hardware-accelerated GPU scheduling on, Defender exclusions for game folders.
 
