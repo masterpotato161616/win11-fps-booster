@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet('menu','net','aaa','all','check','revert','backups','ram','disk','advanced','logs','update')]
+    [ValidateSet('menu','net','aaa','all','check','revert','backups','ram','disk','advanced','logs','update','sysinfo')]
     [string]$Mode = 'menu',
     [switch]$DryRun,
     [switch]$Yes,
@@ -9,13 +9,14 @@ param(
     [string]$GamePath,
     [switch]$NoColor,
     [switch]$ListBackups,
-    [switch]$Recycle
+    [switch]$Recycle,
+    [switch]$Refresh
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$script:Version = '1.7.0'
+$script:Version = '1.8.0'
 $script:Author  = 'Masterpotato'
 $script:DataDir = Join-Path $env:LOCALAPPDATA 'WinFPS'
 $script:Undo    = New-Object System.Collections.ArrayList
@@ -63,6 +64,9 @@ function Banner {
     Write-Host ("   " + (Paint "$script:OSName · Build $script:OSBuild   ·   网游 / 3A 双模式   ·   全程可还原" '38;5;244'))
     Write-Host ("   " + (Paint "by $script:Author" '38;5;179'))
     Line '38;5;39'
+    Write-Host ''
+    Show-SystemInfo
+    Write-Host ''
 }
 
 function Test-Admin {
@@ -101,6 +105,103 @@ function Test-IsLaptop {
     } catch {
         return [bool](Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)
     }
+}
+
+function Get-SystemInfo {
+    param([switch]$Refresh)
+    $cache = Join-Path $script:DataDir 'sysinfo.json'
+    if (-not $Refresh -and (Test-Path -LiteralPath $cache -ErrorAction SilentlyContinue)) {
+        try {
+            $c = Get-Content -LiteralPath $cache -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($c.Cached -and ((Get-Date) - [datetime]$c.Cached).TotalDays -lt 7) { return $c }
+        } catch { }
+    }
+
+    $info = [ordered]@{
+        Cached = (Get-Date).ToString('s')
+        Cpu = ''; Cores = 0; Threads = 0
+        Gpu = ''; Vram = 0; Driver = ''
+        Ram = 0; RamSpeed = 0; RamType = ''; Slots = 0; Sticks = 0
+        Board = ''; Model = ''; Screen = ''; Disks = ''
+    }
+
+    try { $info.Cpu = (Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -Name ProcessorNameString -ErrorAction Stop).ProcessorNameString.Trim() } catch { }
+    try { $info.Threads = [int]$env:NUMBER_OF_PROCESSORS } catch { }
+    try {
+        $bios = Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -ErrorAction Stop
+        $info.Board = "$($bios.BaseBoardManufacturer) $($bios.BaseBoardProduct)".Trim()
+        $info.Model = "$($bios.SystemManufacturer) $($bios.SystemProductName)".Trim()
+    } catch { }
+
+    try {
+        $p1 = Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1
+        $info.Cores = [int]$p1.NumberOfCores
+        if ($info.Cpu -eq '') { $info.Cpu = $p1.Name.Trim() }
+    } catch { }
+
+    $gpu = Get-MainGpu
+    if ($gpu) {
+        $info.Gpu = $gpu.Name
+        if ($gpu.CurrentHorizontalResolution) { $info.Screen = "$($gpu.CurrentHorizontalResolution)x$($gpu.CurrentVerticalResolution) @ $($gpu.CurrentRefreshRate)Hz" }
+    }
+    $ram = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue)
+    if ($ram.Count -gt 0) {
+        $info.Ram = [int][math]::Round((($ram | Measure-Object Capacity -Sum).Sum) / 1GB)
+        $info.RamSpeed = [int]$ram[0].Speed
+        $info.Sticks = $ram.Count
+        $map = @{ 20 = 'DDR'; 21 = 'DDR2'; 24 = 'DDR3'; 26 = 'DDR4'; 27 = 'LPDDR'; 28 = 'LPDDR2'; 29 = 'LPDDR3'; 30 = 'LPDDR4'; 34 = 'DDR5'; 35 = 'LPDDR5' }
+        $code = [int]$ram[0].SMBIOSMemoryType
+        if ($map.ContainsKey($code)) { $info.RamType = $map[$code] }
+    }
+    try { $info.Slots = [int](Get-CimInstance Win32_PhysicalMemoryArray -ErrorAction Stop | Select-Object -First 1).MemoryDevices } catch { }
+
+    try {
+        $disks = @(Get-CimInstance Win32_DiskDrive -ErrorAction Stop | Where-Object { $_.Size -gt 0 })
+        $info.Disks = ($disks | ForEach-Object { "$($_.Model.Trim()) $([math]::Round($_.Size/1GB))GB" }) -join ' · '
+    } catch { }
+
+    try {
+        $cls = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
+        foreach ($k in @(Get-ChildItem $cls -ErrorAction SilentlyContinue)) {
+            $d = Get-ItemProperty $k.PSPath -ErrorAction SilentlyContinue
+            if ($d.DriverDesc -eq $info.Gpu) {
+                if ($d.'HardwareInformation.qwMemorySize') { $info.Vram = [math]::Round($d.'HardwareInformation.qwMemorySize' / 1GB, 1) }
+                if ($d.DriverVersion) { $info.Driver = $d.DriverVersion }
+            }
+        }
+    } catch { }
+
+    try {
+        if (-not (Test-Path -LiteralPath $script:DataDir)) { New-Item -ItemType Directory -Path $script:DataDir -Force | Out-Null }
+        ($info | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $cache -Encoding UTF8
+    } catch { }
+    return [pscustomobject]$info
+}
+
+function Show-SystemInfo {
+    param([switch]$Refresh)
+    $i = Get-SystemInfo -Refresh:$Refresh
+    $cpuBits = @()
+    if ($i.Cores -gt 0) { $cpuBits += "$($i.Cores) 核" }
+    if ($i.Threads -gt 0) { $cpuBits += "$($i.Threads) 线程" }
+
+    if ($i.Model) { Note ("机型    " + $i.Model + $(if ($i.Board) { "   ·  主板 $($i.Board)" } else { '' })) }
+    if ($i.Cpu) { Note ("处理器  " + $i.Cpu + $(if ($cpuBits.Count) { '   ' + ($cpuBits -join ' ') } else { '' })) }
+    if ($i.Gpu) {
+        $g = "显卡    $($i.Gpu)"
+        if ($i.Vram -gt 0) { $g += "   $($i.Vram) GB" }
+        if ($i.Driver) { $g += "   驱动 $($i.Driver)" }
+        Note $g
+    }
+    if ($i.Ram -gt 0) {
+        $r = "内存    $($i.Ram) GB"
+        if ($i.RamType) { $r += " $($i.RamType)" }
+        if ($i.RamSpeed -gt 0) { $r += "-$($i.RamSpeed)" }
+        if ($i.Slots -gt 0) { $r += "   $($i.Slots) 槽 / 已插 $($i.Sticks)" }
+        Note $r
+    }
+    if ($i.Screen) { Note ("屏幕    " + $i.Screen) }
+    if ($i.Disks) { Note ("硬盘    " + $i.Disks) }
 }
 
 function Get-StartupCount {
@@ -1423,6 +1524,13 @@ if ($Mode -eq 'check') {
 
 if ($Mode -eq 'revert') { Invoke-Revert -File $Backup; return }
 if ($Mode -eq 'update') { Invoke-UpdateManager; return }
+if ($Mode -eq 'sysinfo') {
+    Head '本机配置'
+    Show-SystemInfo -Refresh:$Refresh
+    Write-Host ''
+    Note "缓存 $(Join-Path $script:DataDir 'sysinfo.json')，7 天内直接读；加 -Refresh 重新采集"
+    return
+}
 
 $needsAdmin = $Mode -in @('net','aaa','all')
 if ($needsAdmin -and -not (Test-Admin) -and -not $DryRun) {

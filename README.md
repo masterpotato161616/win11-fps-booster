@@ -7,6 +7,19 @@ Windows 10 / 11 的游戏优化脚本。网游和 3A 用两套参数，改了什
 [![license](https://img.shields.io/github/license/masterpotato161616/win11-fps-booster)](LICENSE)
 [![platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6)](https://github.com/masterpotato161616/win11-fps-booster)
 
+启动时会自动列出本机配置，不用自己查：
+
+```
+   机型    MECHREVO Jiaolong16K Series GM6BG5Q   ·  主板 MECHREVO GM6BG5Q
+   处理器  AMD Ryzen 7 7435H   8 核 16 线程
+   显卡    NVIDIA GeForce RTX 4050 Laptop GPU   6 GB   驱动 31.0.15.2892
+   内存    16 GB DDR5-5600   2 槽 / 已插 1
+   屏幕    1920x1200 @ 165Hz
+   硬盘    ME700 1TB 954GB · YMTC PC41Q-512GB-B 477GB
+```
+
+这些信息采样一次会缓存 7 天（`%LOCALAPPDATA%\WinFPS\sysinfo.json`），所以第一次启动多花一秒，之后是读文件。换了硬件想立刻刷新，跑 `.\WinFPS.ps1 -Mode sysinfo -Refresh`。
+
 ![菜单](docs/preview-menu.png)
 
 ---
@@ -246,6 +259,7 @@ Windows 更新缓存   1.04 GB   需要管理员
 .\WinFPS.ps1 -Mode disk            # 清理 C 盘
 .\WinFPS.ps1 -Mode backups         # 看备份列表
 .\WinFPS.ps1 -Mode logs            # 看运行日志
+.\WinFPS.ps1 -Mode sysinfo           # 本机配置（加 -Refresh 重新采样）
 ```
 
 常用开关：
