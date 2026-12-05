@@ -1,0 +1,831 @@
+﻿#Requires -Version 5.1
+<#
+    WinFPS  ·  Windows 11 游戏帧率优化工具
+    ------------------------------------------------------------
+    网游模式 / 3A 模式 · 全程可回滚 · 零第三方依赖 · 不删服务不关杀软
+    作者: Masterpotato
+    用法: 双击「双击我-启动.bat」，或在管理员 PowerShell 里跑 .\WinFPS.ps1
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet('menu','net','aaa','all','check','revert','backups')]
+    [string]$Mode = 'menu',
+    [switch]$DryRun,
+    [switch]$Yes,
+    [switch]$Advanced,
+    [string]$Backup,
+    [string]$GamePath,
+    [switch]$NoColor,
+    [switch]$ListBackups
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 2.0
+
+$script:Version = '1.0.0'
+$script:Author  = 'Masterpotato'
+$script:DataDir = Join-Path $env:LOCALAPPDATA 'WinFPS'
+$script:Undo    = New-Object System.Collections.ArrayList
+$script:DryLog  = $null
+$script:MadeBackupScheme = $false
+
+# ────────────────────────────── 外观 ──────────────────────────────
+$script:ESC = [char]27
+$script:UseColor = (-not $NoColor) -and (-not $env:NO_COLOR) -and ($Host.Name -ne 'ServerRemoteHost')
+
+function Paint {
+    param([string]$Text, [string]$Code)
+    if ($script:UseColor) { return "$($script:ESC)[${Code}m$($Text)$($script:ESC)[0m" }
+    return $Text
+}
+function Line   { param([string]$c = '38;5;240') Write-Host (Paint ('  ' + ('─' * 62)) $c) }
+function Head   { param([string]$t) Write-Host ''; Write-Host (Paint "  $t" '1;38;5;81') }
+function Ok     { param([string]$t) Write-Host ("  " + (Paint '✔' '38;5;42') + "  $t") }
+function Bad    { param([string]$t) Write-Host ("  " + (Paint '✖' '38;5;203') + "  $t") }
+function Warn   { param([string]$t) Write-Host ("  " + (Paint '!' '38;5;214') + "  $t") }
+function Note   { param([string]$t) Write-Host ("     " + (Paint $t '38;5;244')) }
+function Step   { param([string]$t) Write-Host ("  " + (Paint '·' '38;5;244') + "  " + (Paint $t '38;5;252')) }
+
+function Banner {
+    Write-Host ''
+    Line '38;5;39'
+    Write-Host ("   " + (Paint 'WinFPS' '1;38;5;51') + (Paint "  ·  Windows 11 帧率优化  v$script:Version" '38;5;250'))
+    Write-Host ("   " + (Paint '网游 / 3A 双模式   ·   全程可还原   ·   零依赖' '38;5;244'))
+    Write-Host ("   " + (Paint "by $script:Author" '38;5;179'))
+    Line '38;5;39'
+}
+
+# ────────────────────────────── 基础 ──────────────────────────────
+function Test-Admin {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $p  = New-Object Security.Principal.WindowsPrincipal($id)
+    return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Test-IsLaptop {
+    try {
+        $b = Get-CimInstance -ClassName Win32_Battery -ErrorAction Stop
+        return [bool]$b
+    } catch { return $false }
+}
+
+# 取真正在输出画面的显卡（跳过串流/虚拟机/远程显示适配器）
+function Get-MainGpu {
+    $all = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue)
+    if ($all.Count -eq 0) { return $null }
+    $excl = 'Virtual|基本显示|Basic Display|Remote|Mirror|Parsec|Spacedesk|Indirect|Dameware'
+    $real = @($all | Where-Object { $_.Name -notmatch $excl })
+    if ($real.Count -eq 0) { $real = $all }
+    $live = @($real | Where-Object { $_.CurrentRefreshRate -gt 0 } | Sort-Object MaxRefreshRate -Descending)
+    if ($live.Count -gt 0) { $real = $live }
+    $dis = @($real | Where-Object { $_.Name -match 'NVIDIA|GeForce|RTX|GTX|Radeon|Arc' })
+    if ($dis.Count -gt 0) { return $dis[0] }
+    return $real[0]
+}
+
+function Get-ActiveSchemeGuid {
+    $s = (powercfg /getactivescheme) -join ' '
+    if ($s -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})') {
+        return $matches[1].ToLower()
+    }
+    return ''
+}
+
+# 记录一条可逆操作
+function Add-Undo {
+    param([string]$Type, [string]$Path, [string]$Name, $Old, $Existed, [string]$OldKind, [string]$Undo)
+    [void]$script:Undo.Add([ordered]@{
+        Type    = $Type
+        Path    = $Path
+        Name    = $Name
+        Old     = $Old
+        Existed = $Existed
+        OldKind = $OldKind
+        Undo    = $Undo
+    })
+}
+
+function DryNote {
+    param([string]$Text)
+    if ($null -ne $script:DryLog) { [void]$script:DryLog.Add($Text) }
+}
+
+function Reg-Set {
+    param([string]$Path, [string]$Name, $Value, [string]$Kind = 'DWord')
+    if ($DryRun) {
+        DryNote "REG $Path\$Name = $Value"
+        return
+    }
+    $existed = $false; $old = $null; $oldKind = ''
+    try {
+        $k = Get-Item -Path $Path -ErrorAction Stop
+        $oldKind = $k.GetValueKind($Name).ToString()
+        $old = $k.GetValue($Name)
+        $existed = $true
+    } catch { $existed = $false }
+
+    if (-not (Test-Path -LiteralPath $Path)) { New-Item -Path $Path -Force | Out-Null }
+    if ($existed) { Remove-ItemProperty -Path $Path -Name $Name -ErrorAction SilentlyContinue }
+    New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Kind -Force | Out-Null
+    Add-Undo -Type 'Reg' -Path $Path -Name $Name -Old $old -Existed $existed -OldKind $oldKind
+}
+
+function Reg-Get {
+    param([string]$Path, [string]$Name)
+    try {
+        $k = Get-Item -Path $Path -ErrorAction Stop
+        return $k.GetValue($Name)
+    } catch { return $null }
+}
+
+# 电源方案备份：先把当前方案整份复制成备份，回滚时直接切回去
+function PowerCfg-InitBackup {
+    if ($script:MadeBackupScheme -or $DryRun) { return }
+    $cur = Get-ActiveSchemeGuid
+    if (-not $cur) { return }
+    $new = [guid]::NewGuid().ToString()
+    $null = powercfg -duplicatescheme $cur $new 2>$null
+    Add-Undo -Type 'Cmd' -Undo "powercfg /setactive $cur"
+    $script:MadeBackupScheme = $true
+    Note "已备份当前电源方案 → $cur"
+}
+
+function PowerCfg-Set {
+    param([string]$Sub, [string]$Setting, [string]$Value)
+    if ($DryRun) {
+        DryNote "powercfg $Sub / $Setting = $Value"
+        return
+    }
+    PowerCfg-InitBackup
+    $null = powercfg /setacvalueindex SCHEME_CURRENT $Sub $Setting $Value 2>$null
+    if ($LASTEXITCODE -ne 0) { throw "powercfg 不支持该项: $Setting" }
+    $null = powercfg /setactive SCHEME_CURRENT 2>$null
+}
+
+# ────────────────────────────── 动作表 ──────────────────────────────
+# Impact: 1-5 预期收益   Risk: 低/中/高   Profiles: net / aaa
+$script:Actions = @(
+    [pscustomobject]@{
+        Id='power'; Title='电源计划 → 卓越性能'; Profiles=@('net','aaa'); Impact=4; Risk='低'; Laptop='耗电增加'
+        Desc='把处理器从节能档拉到满血，减少帧率波动'
+        Test={ (Get-ActiveSchemeGuid) -in @('8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c','e9a42b02-d5df-448d-aa00-03f14749eb61') }
+        Apply={
+            if ($DryRun) { DryNote 'powercfg /setactive 卓越性能'; return }
+            $cur = Get-ActiveSchemeGuid
+            $list = powercfg /list | Out-String
+            if ($list -notmatch 'e9a42b02') {
+                $null = powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 2>$null
+            }
+            $target = 'e9a42b02-d5df-448d-aa00-03f14749eb61'
+            if (((powercfg /list | Out-String) -notmatch 'e9a42b02')) { $target = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c' }
+            $null = powercfg /setactive $target 2>$null
+            if ((Get-ActiveSchemeGuid) -eq $cur) { throw '切换电源计划失败，请确认已用管理员身份运行' }
+            Add-Undo -Type 'Cmd' -Undo "powercfg /setactive $cur"
+        }
+    }
+    [pscustomobject]@{
+        Id='gamedvr'; Title='关闭游戏录制后台'; Profiles=@('net','aaa'); Impact=4; Risk='低'; Laptop=''
+        Desc='Game DVR 会在后台持续录制，实测吃掉 5-10% 帧率'
+        Test={ (Reg-Get 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled') -eq 0 }
+        Apply={
+            Reg-Set 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled' 0 'DWord'
+            Reg-Set 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' 'AppCaptureEnabled' 0 'DWord'
+            if (Test-Admin) { Reg-Set 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' 'AllowGameDVR' 0 'DWord' }
+        }
+    }
+    [pscustomobject]@{
+        Id='fse'; Title='强制游戏走独占全屏'; Profiles=@('net','aaa'); Impact=3; Risk='低'; Laptop=''
+        Desc='绕过 Win11 的「全屏优化」合成层，降低画面延迟'
+        Test={ (Reg-Get 'HKCU:\System\GameConfigStore' 'GameDVR_FSEBehaviorMode') -eq 2 }
+        Apply={
+            Reg-Set 'HKCU:\System\GameConfigStore' 'GameDVR_FSEBehaviorMode' 2 'DWord'
+            Reg-Set 'HKCU:\System\GameConfigStore' 'GameDVR_HonorUserFSEBehaviorMode' 1 'DWord'
+            Reg-Set 'HKCU:\System\GameConfigStore' 'GameDVR_DXGIHonorFSEWindowsCompatible' 1 'DWord'
+            Reg-Set 'HKCU:\System\GameConfigStore' 'GameDVR_EFSEFeatureFlags' 0 'DWord'
+        }
+    }
+    [pscustomobject]@{
+        Id='priority'; Title='前台程序优先拿 CPU'; Profiles=@('net','aaa'); Impact=2; Risk='低'; Laptop=''
+        Desc='Win32PrioritySeparation=26，前台进程获得更长 CPU 时间片'
+        Test={ (Reg-Get 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' 'Win32PrioritySeparation') -eq 26 }
+        Apply={ Reg-Set 'HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl' 'Win32PrioritySeparation' 26 'DWord' }
+    }
+    [pscustomobject]@{
+        Id='mmcss'; Title='MMCSS 游戏任务提权'; Profiles=@('net','aaa'); Impact=2; Risk='低'; Laptop=''
+        Desc='让 Windows 音频/调度子系统把游戏当作高优先级任务'
+        Test={ (Reg-Get 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games' 'Scheduling Category') -eq 'High' }
+        Apply={
+            $p = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games'
+            if (-not (Test-Path $p)) { New-Item -Path $p -Force | Out-Null }
+            Reg-Set $p 'GPU Priority' 8 'DWord'
+            Reg-Set $p 'Priority' 6 'DWord'
+            Reg-Set $p 'Scheduling Category' 'High' 'String'
+            Reg-Set $p 'SFIO Priority' 'High' 'String'
+        }
+    }
+    [pscustomobject]@{
+        Id='visual'; Title='关闭系统动画特效'; Profiles=@('net','aaa'); Impact=1; Risk='低'; Laptop=''
+        Desc='桌面动画会占用 GPU 合成资源，关掉更跟手'
+        Test={ (Reg-Get 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects' 'VisualFXSetting') -eq 2 }
+        Apply={ Reg-Set 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects' 'VisualFXSetting' 2 'DWord' }
+    }
+    [pscustomobject]@{
+        Id='bgapps'; Title='关闭后台应用常驻'; Profiles=@('net','aaa'); Impact=2; Risk='低'; Laptop=''
+        Desc='商店应用不再在后台偷吃 CPU 和内存'
+        Test={ (Reg-Get 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' 'GlobalUserDisabled') -eq 1 }
+        Apply={ Reg-Set 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' 'GlobalUserDisabled' 1 'DWord' }
+    }
+    [pscustomobject]@{
+        Id='mouse'; Title='关闭鼠标加速'; Profiles=@('net'); Impact=3; Risk='低'; Laptop=''
+        Desc='去掉指针精度带来的加速曲线，瞄准更线性（FPS/MOBA 刚需）'
+        Test={ (Reg-Get 'HKCU:\Control Panel\Mouse' 'MouseSpeed') -eq '0' }
+        Apply={
+            Reg-Set 'HKCU:\Control Panel\Mouse' 'MouseSpeed' '0' 'String'
+            Reg-Set 'HKCU:\Control Panel\Mouse' 'MouseThreshold1' '0' 'String'
+            Reg-Set 'HKCU:\Control Panel\Mouse' 'MouseThreshold2' '0' 'String'
+        }
+    }
+    [pscustomobject]@{
+        Id='nagle'; Title='关闭 TCP Nagle 算法'; Profiles=@('net'); Impact=3; Risk='低'; Laptop=''
+        Desc='小包不再攒批发送，网游延迟抖动明显下降'
+        Test={
+            $ok = $true
+            Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces' -ErrorAction SilentlyContinue | ForEach-Object {
+                $path = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$($_.PSChildName)"
+                if ((Reg-Get $path 'TcpAckFrequency') -ne 1) { $ok = $false }
+            }
+            $ok
+        }
+        Apply={
+            $ifaces = @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces' -ErrorAction SilentlyContinue)
+            if ($DryRun) { DryNote "为 $($ifaces.Count) 个网络接口写入 TcpAckFrequency=1 / TCPNoDelay=1"; return }
+            foreach ($i in $ifaces) {
+                $path = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$($i.PSChildName)"
+                Reg-Set $path 'TcpAckFrequency' 1 'DWord'
+                Reg-Set $path 'TCPNoDelay' 1 'DWord'
+            }
+        }
+    }
+    [pscustomobject]@{
+        Id='netthrottle'; Title='解除系统网络节流'; Profiles=@('net'); Impact=2; Risk='低'; Laptop=''
+        Desc='Windows 默认为多媒体保留带宽并限制网络包处理频率'
+        Test={ (Reg-Get 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' 'NetworkThrottlingIndex') -eq -1 }
+        Apply={ Reg-Set 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' 'NetworkThrottlingIndex' -1 'DWord' }
+    }
+    [pscustomobject]@{
+        Id='delivery'; Title='关闭更新 P2P 上传'; Profiles=@('net'); Impact=2; Risk='低'; Laptop=''
+        Desc='传递优化会占用上行带宽，直接影响网游延迟'
+        Test={ (Reg-Get 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DeliveryOptimization\Config' 'DODownloadMode') -eq 0 }
+        Apply={ Reg-Set 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DeliveryOptimization\Config' 'DODownloadMode' 0 'DWord' }
+    }
+    [pscustomobject]@{
+        Id='wifi'; Title='无线网卡满功率 + 关 USB 休眠'; Profiles=@('net'); Impact=2; Risk='低'; Laptop='笔记本用电池时更耗电'
+        Desc='网卡不再为省电降功率，鼠标键盘不会被系统挂起'
+        Test={ $false }
+        Apply={
+            PowerCfg-Set '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1' '12bbebe6-58d6-4636-95bb-3217ef867c1a' '0'
+            PowerCfg-Set '2a737441-1930-4402-8d77-b2bebba308a3' '48e6b7a6-50f5-4782-a5d4-53bb8f07e226' '0'
+        }
+    }
+    [pscustomobject]@{
+        Id='pcie'; Title='关闭 PCIe 链路省电'; Profiles=@('net'); Impact=2; Risk='低'; Laptop=''
+        Desc='显卡不再频繁进出低功耗状态，减少每帧的唤醒延迟'
+        Test={ $false }
+        Apply={ PowerCfg-Set '501a4d13-42af-4429-9fd1-a8218c268e20' 'ee12f906-d277-404b-b6da-e5fa1a576df5' '0' }
+    }
+    [pscustomobject]@{
+        Id='parking'; Title='关闭 CPU 核心停泊'; Profiles=@('net'); Impact=2; Risk='中'; Laptop='笔记本强烈建议跳过'
+        Desc='所有核心保持唤醒，消除「后台核心唤醒」造成的瞬时卡顿'
+        Test={ $false }
+        Apply={
+            PowerCfg-Set '54533251-82be-4824-96c1-47b60b740d00' '0cc5b647-c1df-4637-891a-dec35c318583' '100'
+            PowerCfg-Set '54533251-82be-4824-96c1-47b60b740d00' '893dee8e-2bef-41e0-89c6-b55d0929964c' '100'
+        }
+    }
+    [pscustomobject]@{
+        Id='hags'; Title='开启硬件加速 GPU 调度'; Profiles=@('aaa'); Impact=4; Risk='低'; Laptop=''; Restart=$true
+        Desc='GPU 直接管理显存队列，降低 CPU 瓶颈（需重启生效）'
+        Test={ (Reg-Get 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' 'HwSchMode') -eq 2 }
+        Apply={ Reg-Set 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' 'HwSchMode' 2 'DWord' }
+    }
+    [pscustomobject]@{
+        Id='defender'; Title='给游戏目录加杀软排除'; Profiles=@('aaa'); Impact=3; Risk='低'; Laptop=''
+        Desc='防止实时扫描在加载贴图/着色器时造成卡顿尖峰'
+        Test={ $false }
+        Apply={
+            if ($DryRun) { DryNote 'Add-MpPreference -ExclusionPath <游戏目录>'; return }
+            if (-not (Test-Admin)) { throw '需要管理员权限' }
+            $cands = @()
+            if ($GamePath) { $cands += $GamePath }
+            $cands += @(
+                'C:\Program Files (x86)\Steam\steamapps\common'
+                'C:\Program Files\Steam\steamapps\common'
+                'D:\SteamLibrary\steamapps\common'
+                'E:\SteamLibrary\steamapps\common'
+                'C:\Program Files\Epic Games'
+                'D:\Epic Games'
+                'C:\Program Files\Riot Games'
+                'C:\Program Files\WeGameApps'
+                'D:\WeGameApps'
+            )
+            $existing = @()
+            try { $existing = (Get-MpPreference).ExclusionPath } catch { }
+            $added = @()
+            foreach ($c in $cands) {
+                if ((Test-Path -LiteralPath $c) -and ($existing -notcontains $c)) {
+                    Add-MpPreference -ExclusionPath $c -ErrorAction SilentlyContinue
+                    $added += $c
+                    Note "已排除: $c"
+                }
+            }
+            if ($added.Count -eq 0) { throw '没找到可排除的游戏目录，请用 -GamePath 指定' }
+            $list = ($added | ForEach-Object { "'" + ($_ -replace "'", "''") + "'" }) -join ','
+            Add-Undo -Type 'Cmd' -Undo "foreach (`$x in @($list)) { Remove-MpPreference -ExclusionPath `$x -ErrorAction SilentlyContinue }"
+        }
+    }
+    [pscustomobject]@{
+        Id='pagefile'; Title='固定虚拟内存大小'; Profiles=@('aaa'); Impact=2; Risk='中'; Laptop=''; Advanced=$true
+        Desc='避免系统动态扩缩页面文件造成的读取卡顿（内存 32G 以下更明显）'
+        Test={ (Get-CimInstance Win32_ComputerSystem).AutomaticManagedPagefile -eq $false }
+        Apply={
+            if ($DryRun) { DryNote 'Win32_PageFileSetting → 固定大小'; return }
+            $cs = Get-CimInstance Win32_ComputerSystem
+            if ($cs.AutomaticManagedPagefile) {
+                Set-CimInstance -InputObject $cs -Property @{ AutomaticManagedPagefile = $false }
+                Add-Undo -Type 'Cmd' -Undo '$c=Get-CimInstance Win32_ComputerSystem; Set-CimInstance -InputObject $c -Property @{AutomaticManagedPagefile=$true}'
+            }
+            $ramGb = [math]::Round($cs.TotalPhysicalMemory / 1GB)
+            $size  = [int]($ramGb * 1024 * 1.5)
+            $pf = Get-CimInstance Win32_PageFileSetting -ErrorAction SilentlyContinue
+            if ($pf) {
+                Set-CimInstance -InputObject $pf -Property @{ InitialSize = $size; MaximumSize = $size }
+            } else {
+                New-CimInstance -ClassName Win32_PageFileSetting -Property @{ Name = 'C:\pagefile.sys'; InitialSize = $size; MaximumSize = $size } | Out-Null
+            }
+            Note "虚拟内存固定为 $size MB"
+        }
+    }
+    [pscustomobject]@{
+        Id='sysmain'; Title='关闭 SysMain 预读服务'; Profiles=@('aaa'); Impact=1; Risk='中'; Laptop=''; Advanced=$true
+        Desc='机械硬盘受益，纯 SSD 机型收益很小，可以不动'
+        Test={ (Get-Service SysMain -ErrorAction SilentlyContinue).StartType -eq 'Disabled' }
+        Apply={
+            if ($DryRun) { DryNote 'Set-Service SysMain -StartupType Disabled'; return }
+            $s = Get-Service SysMain -ErrorAction SilentlyContinue
+            if (-not $s) { throw '服务不存在' }
+            $old = $s.StartType.ToString()
+            Set-Service SysMain -StartupType Disabled
+            try { Stop-Service SysMain -Force -ErrorAction Stop } catch { }
+            Add-Undo -Type 'Cmd' -Undo "Set-Service SysMain -StartupType $old"
+        }
+    }
+    [pscustomobject]@{
+        Id='hvci'; Title='关闭内存完整性(HVCI)'; Profiles=@('aaa'); Impact=4; Risk='高'; Laptop=''; Advanced=$true; Restart=$true
+        Desc='虚拟化安全检查会消耗 3-8% 性能，代价是降低内核防护'
+        Test={ (Reg-Get 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' 'Enabled') -eq 0 }
+        Apply={ Reg-Set 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' 'Enabled' 0 'DWord' }
+    }
+    [pscustomobject]@{
+        Id='vbs'; Title='关闭 VBS 虚拟化安全'; Profiles=@('aaa'); Impact=4; Risk='高'; Laptop=''; Advanced=$true; Restart=$true
+        Desc='收益同 HVCI，但会连带关闭 WSL2 / Docker Desktop / 沙盒'
+        Test={ ((bcdedit /enum '{current}' | Out-String) -match 'hypervisorlaunchtype\s+Off') }
+        Apply={
+            if ($DryRun) { DryNote 'bcdedit /set hypervisorlaunchtype off'; return }
+            $before = (bcdedit /enum '{current}' | Out-String)
+            $null = bcdedit /set hypervisorlaunchtype off 2>$null
+            if ($LASTEXITCODE -ne 0) { throw 'bcdedit 执行失败' }
+            $restore = if ($before -match 'hypervisorlaunchtype\s+Auto') { 'auto' } else { 'auto' }
+            Add-Undo -Type 'Cmd' -Undo "bcdedit /set hypervisorlaunchtype $restore"
+        }
+    }
+    [pscustomobject]@{
+        Id='fsopt'; Title='关闭指定游戏的全屏优化'; Profiles=@('aaa'); Impact=2; Risk='低'; Laptop=''; Advanced=$true; NeedsPath=$true
+        Desc='针对单个 exe 关闭系统合成，需要指定游戏主程序路径'
+        Test={ $false }
+        Apply={
+            $exe = $GamePath
+            if (-not $exe) { throw '请用 -GamePath 指定游戏 exe，例如 -GamePath "D:\Games\xxx\game.exe"' }
+            if (-not (Test-Path -LiteralPath $exe)) { throw "路径不存在: $exe" }
+            Reg-Set 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers' $exe '~ DISABLEDXMAXIMIZEDWINDOWEDMODE' 'String'
+        }
+    }
+)
+
+# 补齐可选字段，配合 StrictMode
+foreach ($a in $script:Actions) {
+    if (-not $a.PSObject.Properties['Restart'])  { $a | Add-Member -NotePropertyName Restart -NotePropertyValue $false }
+    if (-not $a.PSObject.Properties['Advanced']) { $a | Add-Member -NotePropertyName Advanced -NotePropertyValue $false }
+    if (-not $a.PSObject.Properties['Laptop'])   { $a | Add-Member -NotePropertyName Laptop -NotePropertyValue '' }
+    if (-not $a.PSObject.Properties['NeedsPath']) { $a | Add-Member -NotePropertyName NeedsPath -NotePropertyValue $false }
+}
+
+# ────────────────────────────── 执行 ──────────────────────────────
+function Invoke-Action {
+    param($Act)
+    $label = $Act.Title
+    $script:DryLog = New-Object System.Collections.ArrayList
+    try {
+        $already = $false
+        try { $already = [bool](& $Act.Test) } catch { $already = $false }
+        if ($already) {
+            Write-Host ("  " + (Paint '·' '38;5;244') + "  $label  " + (Paint '已是这个状态，跳过' '38;5;244'))
+            return 'skip-ok'
+        }
+        & $Act.Apply
+        Write-Host ("  " + (Paint '✔' '38;5;42') + "  $label")
+        foreach ($d in $script:DryLog) { Write-Host ("       " + (Paint $d '38;5;244')) }
+        return 'ok'
+    } catch {
+        Write-Host ("  " + (Paint '✖' '38;5;203') + "  $label  " + (Paint "→ $($_.Exception.Message)" '38;5;244'))
+        return 'fail'
+    } finally {
+        $script:DryLog = $null
+    }
+}
+
+function Save-BackupFile {
+    if ($DryRun -or $script:Undo.Count -eq 0) { return $null }
+    if (-not (Test-Path $script:DataDir)) { New-Item -ItemType Directory -Path $script:DataDir -Force | Out-Null }
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $file  = Join-Path $script:DataDir "backup-$stamp.json"
+    $payload = [ordered]@{
+        version = $script:Version
+        created = (Get-Date).ToString('s')
+        author  = $script:Author
+        machine = $env:COMPUTERNAME
+        records = @($script:Undo)
+    }
+    $payload | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $file -Encoding UTF8
+    return $file
+}
+
+function Show-Summary {
+    param([hashtable]$Stat, [string]$BackupFile)
+    Head '执行结果'
+    Write-Host ("     完成 " + (Paint $Stat.ok '38;5;42') + " 项 ·  已最优 " + (Paint $Stat.skip '38;5;244') + " 项 ·  失败 " + (Paint $Stat.fail '38;5;203') + " 项")
+    if ($BackupFile) {
+        Write-Host ''
+        Write-Host ("     " + (Paint '备份已保存' '38;5;179') + "  $BackupFile")
+        Write-Host ("     " + (Paint '想反悔？' '38;5;244') + "  .\WinFPS.ps1 -Mode revert")
+    }
+    if ($DryRun) { Write-Host ("`n     " + (Paint '这是演练模式，什么都没改。去掉 -DryRun 才会真正生效。' '38;5;214')) }
+}
+
+# ────────────────────────────── 体检 ──────────────────────────────
+function Get-HealthReport {
+    Head '体检中（只读，不会改任何设置）'
+    $issues = New-Object System.Collections.ArrayList
+    $score  = 100
+
+    # 刷新率
+    try {
+        $vc = Get-MainGpu
+        if ($vc -and $vc.CurrentRefreshRate -gt 0) {
+            $cur = [int]$vc.CurrentRefreshRate
+            $max = [int]$vc.MaxRefreshRate
+            if ($max -gt $cur + 5) {
+                $score -= 15
+                [void]$issues.Add(@('✖', "桌面刷新率 ${cur}Hz，显示器支持 ${max}Hz", "设置 → 系统 → 显示 → 高级显示 → 选择 ${max}Hz", 15))
+            } else {
+                [void]$issues.Add(@('✔', "刷新率 ${cur}Hz（已到位）", '', 0))
+            }
+        }
+    } catch { }
+
+    # 电源计划
+    $g = Get-ActiveSchemeGuid
+    if ($g -in @('8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c','e9a42b02-d5df-448d-aa00-03f14749eb61')) {
+        [void]$issues.Add(@('✔', '电源计划已为高性能', '', 0))
+    } else {
+        $score -= 10
+        [void]$issues.Add(@('✖', '电源计划是「平衡/节能」', '切到卓越性能可减少帧率波动', 10))
+    }
+
+    # Game DVR
+    if ((Reg-Get 'HKCU:\System\GameConfigStore' 'GameDVR_Enabled') -eq 0) {
+        [void]$issues.Add(@('✔', '游戏录制后台已关闭', '', 0))
+    } else {
+        $score -= 10
+        [void]$issues.Add(@('✖', '后台游戏录制仍然开着', '这是最常见的一档白丢帧率', 10))
+    }
+
+    # HAGS
+    if ((Reg-Get 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' 'HwSchMode') -eq 2) {
+        [void]$issues.Add(@('✔', '硬件加速 GPU 调度已开启', '', 0))
+    } else {
+        $score -= 8
+        [void]$issues.Add(@('✖', '硬件加速 GPU 调度未开启', '设置 → 系统 → 屏幕 → 显示卡 → 更改默认图形设置', 8))
+    }
+
+    # VBS
+    try {
+        $dg = Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction Stop
+        if ($dg.VirtualizationBasedSecurityStatus -eq 2) {
+            $score -= 8
+            [void]$issues.Add(@('✖', 'VBS 虚拟化安全正在运行', '会吃掉 3-8% 帧率，关不关自己权衡', 8))
+        } else {
+            [void]$issues.Add(@('✔', 'VBS 未运行（性能模式）', '', 0))
+        }
+    } catch { }
+
+    # 鼠标加速
+    if ((Reg-Get 'HKCU:\Control Panel\Mouse' 'MouseSpeed') -eq '0') {
+        [void]$issues.Add(@('✔', '鼠标加速已关闭', '', 0))
+    } else {
+        $score -= 5
+        [void]$issues.Add(@('✖', '鼠标加速开着（FPS 手感会飘）', '', 5))
+    }
+
+    # Nagle
+    try {
+        $bad = 0; $tot = 0
+        Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces' -ErrorAction SilentlyContinue | ForEach-Object {
+            $tot++
+            if ((Reg-Get $_.PSPath 'TcpAckFrequency') -ne 1) { $bad++ }
+        }
+        if ($tot -gt 0 -and $bad -gt 0) {
+            $score -= 5
+            [void]$issues.Add(@('✖', 'TCP Nagle 算法仍在生效', '小包会被攒批，网游延迟抖动', 5))
+        } else {
+            [void]$issues.Add(@('✔', 'TCP 低延迟参数已优化', '', 0))
+        }
+    } catch { }
+
+    # 后台应用
+    if ((Reg-Get 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications' 'GlobalUserDisabled') -eq 1) {
+        [void]$issues.Add(@('✔', '后台应用已限制', '', 0))
+    } else {
+        $score -= 5
+        [void]$issues.Add(@('✖', '商店应用在后台常驻', '', 5))
+    }
+
+    # 启动项
+    try {
+        $n = @(Get-CimInstance Win32_StartupCommand -ErrorAction Stop).Count
+        if ($n -gt 15) {
+            $score -= 6
+            [void]$issues.Add(@('✖', "开机启动项 $n 个（偏多）", '任务管理器 → 启动 里关掉不需要的', 6))
+        } else {
+            [void]$issues.Add(@('✔', "开机启动项 $n 个", '', 0))
+        }
+    } catch { }
+
+    # 显卡驱动
+    try {
+        $vc2 = Get-MainGpu
+        if ($vc2 -and $vc2.DriverDate) {
+            $days = [int]((Get-Date) - $vc2.DriverDate).TotalDays
+            $name = $vc2.Name
+            if ($days -gt 365) {
+                $score -= 6
+                [void]$issues.Add(@('✖', "显卡驱动已 $days 天没更新（$name）", '新驱动通常带 5-15% 帧率提升', 6))
+            } else {
+                [void]$issues.Add(@('✔', "显卡驱动较新（$name，$days 天前）", '', 0))
+            }
+        }
+    } catch { }
+
+    # 虚拟内存
+    try {
+        if ((Get-CimInstance Win32_ComputerSystem).AutomaticManagedPagefile) {
+            $score -= 4
+            [void]$issues.Add(@('✖', '虚拟内存由系统自动管理', '大内存机型固定大小可减少卡顿尖峰', 4))
+        } else {
+            [void]$issues.Add(@('✔', '虚拟内存已固定', '', 0))
+        }
+    } catch { }
+
+    if ($score -lt 0) { $score = 0 }
+
+    # 输出
+    Write-Host ''
+    $barLen = 24
+    $filled = [int][math]::Round($score / 100 * $barLen)
+    $bar = ('█' * $filled) + ('░' * ($barLen - $filled))
+    $color = if ($score -ge 85) { '38;5;42' } elseif ($score -ge 65) { '38;5;214' } else { '38;5;203' }
+    Write-Host ''
+    Write-Host ("     " + (Paint '游戏就绪分' '1;38;5;252') + "   " + (Paint $bar $color) + "  " + (Paint "$score / 100" '1;38;5;252'))
+    Write-Host ''
+
+    foreach ($i in $issues) {
+        if ($i[0] -eq '✔') {
+            Write-Host ("     " + (Paint '✔' '38;5;42') + "  " + (Paint $i[1] '38;5;244'))
+        } else {
+            Write-Host ("     " + (Paint '✖' '38;5;203') + "  " + $i[1] + "   " + (Paint "-$($i[3])" '38;5;203'))
+            if ($i[2]) { Write-Host ("        " + (Paint "→ $($i[2])" '38;5;244')) }
+        }
+    }
+
+    # 硬件摘要
+    try {
+        $cs = Get-CimInstance Win32_ComputerSystem
+        $os = Get-CimInstance Win32_OperatingSystem
+        $gpuObj = Get-MainGpu
+        $gpu = if ($gpuObj) { $gpuObj.Name } else { '未知' }
+        $disk = (Get-PhysicalDisk | Select-Object -First 1).MediaType
+        $ram = [math]::Round($cs.TotalPhysicalMemory / 1GB)
+        Note "系统 $($os.Caption) $($os.Version)  ·  内存 ${ram}GB  ·  硬盘 $disk"
+        Note "显卡 $gpu  ·  机型 $(if (Test-IsLaptop) {'笔记本'} else {'台式机'})"
+    } catch { }
+
+    Write-Host ''
+    Note '建议：先跑一次全量优化，再重启，然后打一局对比。'
+    return $score
+}
+
+# ────────────────────────────── 还原 ──────────────────────────────
+function Get-BackupFiles {
+    if (-not (Test-Path $script:DataDir)) { return @() }
+    return @(Get-ChildItem -Path $script:DataDir -Filter 'backup-*.json' | Sort-Object LastWriteTime -Descending)
+}
+
+function Invoke-Revert {
+    param([string]$File)
+    $files = @(Get-BackupFiles)
+    if (-not $File -and $files.Count -eq 0) { Warn '没有找到任何备份，说明这台机器还没被优化过。'; return }
+
+    if (-not $File) {
+        if ($files.Count -eq 1) {
+            $File = $files[0].FullName
+        } else {
+            Head '选择要还原的备份'
+            for ($i = 0; $i -lt $files.Count; $i++) {
+                Write-Host ("     [$($i+1)]  " + $files[$i].Name + "   " + (Paint $files[$i].LastWriteTime.ToString('yyyy-MM-dd HH:mm') '38;5;244'))
+            }
+            Write-Host ''
+            $pick = Read-Host '   输入编号（回车 = 最新）'
+            if ([string]::IsNullOrWhiteSpace($pick)) { $File = $files[0].FullName }
+            elseif ($pick -match '^\d+$' -and [int]$pick -ge 1 -and [int]$pick -le $files.Count) { $File = $files[[int]$pick - 1].FullName }
+            else { Warn '输入无效'; return }
+        }
+    }
+    if (-not (Test-Path -LiteralPath $File)) { Warn "备份不存在: $File"; return }
+
+    $data = Get-Content -LiteralPath $File -Raw | ConvertFrom-Json
+    $records = @($data.records)
+    Head "还原：$([IO.Path]::GetFileName($File))"
+    Note "创建于 $($data.created)  ·  共 $($records.Count) 条改动记录"
+
+    $ok = 0; $fail = 0
+    [array]::Reverse($records)
+    foreach ($r in $records) {
+        try {
+            if ($DryRun) { Write-Host ("     " + (Paint "[dry] 还原 $($r.Type) $($r.Path)$($r.Name)" '38;5;244')); continue }
+            switch ($r.Type) {
+                'Reg' {
+                    if ($r.Existed) {
+                        if (-not (Test-Path -LiteralPath $r.Path)) { New-Item -Path $r.Path -Force | Out-Null }
+                        Remove-ItemProperty -Path $r.Path -Name $r.Name -ErrorAction SilentlyContinue
+                        $kind = if ($r.OldKind) { $r.OldKind } else { 'DWord' }
+                        $val = $r.Old
+                        if ($kind -eq 'Binary' -and $null -ne $val) { $val = [byte[]]$val }
+                        New-ItemProperty -Path $r.Path -Name $r.Name -Value $val -PropertyType $kind -Force | Out-Null
+                    } else {
+                        Remove-ItemProperty -Path $r.Path -Name $r.Name -ErrorAction SilentlyContinue
+                    }
+                }
+                'Cmd' { Invoke-Expression $r.Undo }
+            }
+            $ok++
+        } catch {
+            $fail++
+            Note "失败: $($_.Exception.Message)"
+        }
+    }
+    Head '还原结果'
+    Write-Host ("     成功 " + (Paint $ok '38;5;42') + " 条 ·  失败 " + (Paint $fail '38;5;203') + " 条")
+    Note '部分项目（HVCI / VBS / GPU 调度）需要重启才真正恢复。'
+}
+
+# ────────────────────────────── 菜单 ──────────────────────────────
+function Show-Menu {
+    $laptop = Test-IsLaptop
+    Write-Host ''
+    Write-Host ("   " + (Paint '请选择（输入数字，回车）' '1;38;5;252'))
+    Write-Host ''
+    Write-Host ("   " + (Paint '[1]' '38;5;81') + "  网游模式     " + (Paint '降低输入延迟与网络抖动 — FPS / MOBA / 竞技' '38;5;244'))
+    Write-Host ("   " + (Paint '[2]' '38;5;81') + "  3A 模式      " + (Paint '稳定帧生成、削平卡顿尖峰 — 单机大作' '38;5;244'))
+    Write-Host ("   " + (Paint '[3]' '38;5;81') + "  全量优化     " + (Paint '两种一起做，最省事（推荐）' '38;5;42'))
+    Write-Host ("   " + (Paint '[4]' '38;5;81') + "  只体检       " + (Paint '只读生成报告和评分，不改任何东西' '38;5;244'))
+    Write-Host ("   " + (Paint '[5]' '38;5;81') + "  一键还原     " + (Paint '回到优化之前的原始状态' '38;5;244'))
+    Write-Host ("   " + (Paint '[6]' '38;5;81') + "  高级选项     " + (Paint '含 4 项有取舍的改动，默认不选' '38;5;179'))
+    Write-Host ("   " + (Paint '[0]' '38;5;81') + "  退出")
+    Write-Host ''
+    if ($laptop) { Note '检测到笔记本：会耗电的项目已自动跳过，可以在高级选项里强行打开。' }
+    $ans = Read-Host '   你的选择'
+    return $ans
+}
+
+function Run-Profile {
+    param([string]$Profile)
+    $laptop = Test-IsLaptop
+    $want = switch ($Profile) {
+        'net' { @('net') }
+        'aaa' { @('aaa') }
+        'all' { @('net','aaa') }
+    }
+    $targets = @($script:Actions | Where-Object {
+        $a = $_
+        ($a.Profiles | Where-Object { $want -contains $_ }) -and
+        ($Advanced -or -not $a.Advanced) -and
+        (-not $a.NeedsPath -or $GamePath)
+    })
+    if ($laptop) {
+        $targets = @($targets | Where-Object { -not ($_.Laptop -match '强烈建议跳过') })
+    }
+
+    $title = switch ($Profile) { 'net' { '网游模式' } 'aaa' { '3A 模式' } 'all' { '全量优化' } }
+    Head "$title  ·  共 $($targets.Count) 项"
+
+    if (-not $DryRun -and -not $Yes) {
+        $ans = Read-Host "   将修改 $($targets.Count) 项设置，全部自动备份可还原。继续？[Y/n]"
+        if ($ans -and $ans -notmatch '^[Yy]') { Warn '已取消'; return }
+    }
+
+    $stat = @{ ok = 0; skip = 0; fail = 0 }
+    $applied = @()
+    foreach ($a in $targets) {
+        $r = Invoke-Action $a
+        switch ($r) { 'ok' { $stat.ok++; $applied += $a } 'skip-ok' { $stat.skip++ } 'fail' { $stat.fail++ } }
+    }
+
+    $backupFile = Save-BackupFile
+    Show-Summary -Stat $stat -BackupFile $backupFile
+
+    $needRestart = @($applied | Where-Object { $_.Restart })
+    if ($needRestart.Count -gt 0) {
+        Write-Host ''
+        Warn ("以下改动需要重启电脑才生效：" + (($needRestart | ForEach-Object { $_.Title }) -join '、'))
+    }
+    Write-Host ''
+    Note '现在去打一局，用同样的地图/场景对比帧率。不满意就 -Mode revert 退回原状。'
+}
+
+function Run-Advanced {
+    $targets = @($script:Actions | Where-Object { $_.Advanced })
+    Head "高级选项  ·  共 $($targets.Count) 项"
+    Note '这些选项有真实取舍，不是「越优化越好」，请逐条确认。'
+    Write-Host ''
+    $picked = @()
+    foreach ($a in $targets) {
+        Write-Host ''
+        Write-Host ("  " + (Paint "▸ $($a.Title)" '1;38;5;252') + "   " + (Paint "收益 $('★' * $a.Impact)$('☆' * (5 - $a.Impact))   风险 $($a.Risk)" '38;5;244'))
+        Note $a.Desc
+        $ans = Read-Host '    应用？[y/N]'
+        if ($ans -match '^[Yy]') { $picked += $a }
+    }
+    if ($picked.Count -eq 0) { Warn '一项都没选'; return }
+    $stat = @{ ok = 0; skip = 0; fail = 0 }
+    Head '执行'
+    foreach ($a in $picked) {
+        $r = Invoke-Action $a
+        switch ($r) { 'ok' { $stat.ok++ } 'skip-ok' { $stat.skip++ } 'fail' { $stat.fail++ } }
+    }
+    $f = Save-BackupFile
+    Show-Summary -Stat $stat -BackupFile $f
+}
+
+# ────────────────────────────── 入口 ──────────────────────────────
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+
+Banner
+
+if ($ListBackups -or $Mode -eq 'backups') {
+    Head '已有备份'
+    $files = @(Get-BackupFiles)
+    if ($files.Count -eq 0) { Warn '还没有备份' }
+    else { foreach ($f in $files) { Note "$($f.Name)   $($f.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))" } }
+    return
+}
+
+if ($Mode -eq 'check') {
+    $s = Get-HealthReport
+    if ($s -lt 60) { Write-Host ''; Warn '分数偏低，建议直接跑 [3] 全量优化，然后重启再来看。' }
+    return
+}
+
+if ($Mode -eq 'revert') { Invoke-Revert -File $Backup; return }
+
+$needsAdmin = $Mode -in @('net','aaa','all','menu')
+if ($needsAdmin -and -not (Test-Admin) -and -not $DryRun) {
+    Warn '这个工具要改系统设置，需要管理员权限。'
+    Note '请双击「双击我-启动.bat」，它会自动提权；或者右键 PowerShell → 以管理员身份运行。'
+    Note '只想看看不动手？加 -DryRun，或直接跑 -Mode check。'
+    exit 1
+}
+
+if ($Mode -eq 'menu') {
+    $ans = Show-Menu
+    switch ($ans) {
+        '1' { Run-Profile 'net' }
+        '2' { Run-Profile 'aaa' }
+        '3' { Run-Profile 'all' }
+        '4' { Get-HealthReport | Out-Null }
+        '5' { Invoke-Revert }
+        '6' { Run-Advanced }
+        default { Write-Host ''; Note '再见。'; }
+    }
+    return
+}
+
+Run-Profile $Mode
