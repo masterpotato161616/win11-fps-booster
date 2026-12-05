@@ -54,9 +54,14 @@ function Test-Admin {
 
 function Test-IsLaptop {
     try {
-        $b = Get-CimInstance -ClassName Win32_Battery -ErrorAction Stop
-        return [bool]$b
-    } catch { return $false }
+        $types = @(Get-CimInstance Win32_SystemEnclosure -ErrorAction Stop | ForEach-Object { $_.ChassisTypes })
+        foreach ($t in $types) {
+            if ($t -in @(8, 9, 10, 11, 12, 14, 18, 21, 30, 31, 32)) { return $true }
+        }
+        return $false
+    } catch {
+        return [bool](Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)
+    }
 }
 
 function Get-MainGpu {
@@ -673,12 +678,13 @@ function Show-Menu {
     Write-Host ''
     Write-Host ("   " + (Paint '请选择（输入数字，回车）' '1;38;5;252'))
     Write-Host ''
-    Write-Host ("   " + (Paint '[1]' '38;5;81') + "  网游模式     " + (Paint '降低输入延迟与网络抖动 — FPS / MOBA / 竞技' '38;5;244'))
-    Write-Host ("   " + (Paint '[2]' '38;5;81') + "  3A 模式      " + (Paint '稳定帧生成、削平卡顿尖峰 — 单机大作' '38;5;244'))
+    Write-Host ("   " + (Paint '[1]' '38;5;81') + "  网游模式     " + (Paint '降低输入延迟与网络抖动，适合 FPS / MOBA / 竞技' '38;5;244'))
+    Write-Host ("   " + (Paint '[2]' '38;5;81') + "  3A 模式      " + (Paint '稳定帧生成、削平卡顿尖峰，适合单机大作' '38;5;244'))
     Write-Host ("   " + (Paint '[3]' '38;5;81') + "  全量优化     " + (Paint '两种一起做，最省事（推荐）' '38;5;42'))
     Write-Host ("   " + (Paint '[4]' '38;5;81') + "  只体检       " + (Paint '只读生成报告和评分，不改任何东西' '38;5;244'))
     Write-Host ("   " + (Paint '[5]' '38;5;81') + "  一键还原     " + (Paint '回到优化之前的原始状态' '38;5;244'))
-    Write-Host ("   " + (Paint '[6]' '38;5;81') + "  高级选项     " + (Paint '含 4 项有取舍的改动，默认不选' '38;5;179'))
+    $advCount = @($script:Actions | Where-Object { $_.Advanced }).Count
+    Write-Host ("   " + (Paint '[6]' '38;5;81') + "  高级选项     " + (Paint "含 $advCount 项有取舍的改动，默认不选" '38;5;179'))
     Write-Host ("   " + (Paint '[0]' '38;5;81') + "  退出")
     Write-Host ''
     if ($laptop) { Note '检测到笔记本：会耗电的项目已自动跳过，可以在高级选项里强行打开。' }
@@ -688,6 +694,12 @@ function Show-Menu {
 
 function Run-Profile {
     param([string]$Profile)
+    if (-not (Test-Admin) -and -not $DryRun) {
+        Warn '改系统设置要管理员权限。'
+        Note '双击「双击我-启动.bat」会自动提权，或者右键 PowerShell 用管理员身份打开。'
+        Note '只想看不动手的话，加 -DryRun 或者用 -Mode check。'
+        return
+    }
     $laptop = Test-IsLaptop
     $want = switch ($Profile) {
         'net' { @('net') }
@@ -732,6 +744,11 @@ function Run-Profile {
 }
 
 function Run-Advanced {
+    if (-not (Test-Admin) -and -not $DryRun) {
+        Warn '改系统设置要管理员权限。'
+        Note '双击「双击我-启动.bat」会自动提权。'
+        return
+    }
     $targets = @($script:Actions | Where-Object { $_.Advanced })
     Head "高级选项  ·  共 $($targets.Count) 项"
     Note '这些选项有真实取舍，不是「越优化越好」，请逐条确认。'
@@ -775,7 +792,7 @@ if ($Mode -eq 'check') {
 
 if ($Mode -eq 'revert') { Invoke-Revert -File $Backup; return }
 
-$needsAdmin = $Mode -in @('net','aaa','all','menu')
+$needsAdmin = $Mode -in @('net','aaa','all')
 if ($needsAdmin -and -not (Test-Admin) -and -not $DryRun) {
     Warn '这个工具要改系统设置，需要管理员权限。'
     Note '请双击「双击我-启动.bat」，它会自动提权；或者右键 PowerShell → 以管理员身份运行。'

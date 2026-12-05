@@ -1,0 +1,36 @@
+# 加一项优化
+
+所有改动都在 `WinFPS.ps1` 的 `$script:Actions` 里，一条一个对象：
+
+```powershell
+[pscustomobject]@{
+    Id='xxx'; Title='中文标题'; Profiles=@('net'); Impact=3; Risk='低'; Laptop=''
+    Desc='一句话说清为什么有用'
+    Test={ 已经是最优就返回 $true }
+    Apply={ 用 Reg-Set 或 PowerCfg-Set 写 }
+}
+```
+
+几条硬要求：
+
+- `Apply` 里的写操作必须走 `Reg-Set` 或 `PowerCfg-Set`，直接 `Set-ItemProperty` 回滚不到
+- `Test` 只读，不能有副作用
+- 要重启才生效的加 `Restart=$true`
+- 笔记本上明显更费电的写进 `Laptop`，含「强烈建议跳过」的会被自动过滤
+- 有真实取舍的加 `Advanced=$true`，别塞进默认项
+- `Desc` 写清代价，只写收益的会被拒
+
+提交前跑一遍：
+
+```powershell
+.\WinFPS.ps1 -Mode all -DryRun -Yes
+.\WinFPS.ps1 -Mode check
+```
+
+两个约束容易踩：
+
+文件必须存成 UTF-8 带 BOM。Windows PowerShell 5.1 遇到无 BOM 的 UTF-8 会把中文当 GBK 读，直接语法错误。CI 会查这个。
+
+只用 PowerShell 5.1 的语法。`??`、三元、`-AsHashtable`、`Get-CimInstance -Property` 这些在 5.1 上跑不了。
+
+风格上代码里不写注释，靠命名和结构说清。文档可以多写，代码里不行。

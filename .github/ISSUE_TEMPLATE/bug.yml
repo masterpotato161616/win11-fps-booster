@@ -1,0 +1,53 @@
+name: Bug
+description: 报一个 bug
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 先跑一遍 `.\WinFPS.ps1 -Mode check` 和 `-Mode all -DryRun`，把输出贴上来，能省很多来回。
+
+  - type: input
+    id: os
+    attributes:
+      label: Windows 版本
+      description: 设置 → 系统 → 系统信息，或者跑 winver
+      placeholder: Windows 11 24H2 (26100.xxxx)
+    validations:
+      required: true
+
+  - type: input
+    id: hardware
+    attributes:
+      label: 处理器和显卡
+      placeholder: R7 7840H / RTX 4060 Laptop
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 用的是哪个模式
+      options:
+        - 网游模式
+        - 3A 模式
+        - 全量优化
+        - 高级选项
+        - 一键还原
+        - 只体检
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: 出了什么问题
+      description: 哪一项报错了，报的什么错，或者改完以后哪里不对
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: 输出
+      description: 把控制台输出贴进来，或者贴 %LOCALAPPDATA%\WinFPS\ 下的备份文件名
+      render: text

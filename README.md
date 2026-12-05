@@ -2,6 +2,8 @@
 
 Windows 11 游戏优化脚本。网游和 3A 用两套参数，改了什么会打印出来，能整份撤回。
 
+![ci](https://github.com/masterpotato161616/win11-fps-booster/actions/workflows/ci.yml/badge.svg)
+
 ![体检报告](docs/preview-check.png)
 
 上面这台机器优化前 33 分，跑完全量后 76 分。

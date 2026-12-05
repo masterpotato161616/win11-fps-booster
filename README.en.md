@@ -2,6 +2,8 @@
 
 Windows 11 gaming script. Two presets, one for online games and one for single-player. It prints every registry path it touches and can undo the whole run.
 
+![ci](https://github.com/masterpotato161616/win11-fps-booster/actions/workflows/ci.yml/badge.svg)
+
 ![health check](docs/preview-check.png)
 
 That machine scored 33 before, 76 after the full preset.

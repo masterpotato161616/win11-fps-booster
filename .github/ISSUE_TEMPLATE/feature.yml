@@ -1,0 +1,46 @@
+name: 加一项优化
+description: 提议新增一条 tweak
+labels: [enhancement]
+body:
+  - type: input
+    id: what
+    attributes:
+      label: 想加什么
+      placeholder: 关闭某个服务的预读
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: 为什么有用
+      description: 说清楚机制。改哪个键、影响哪条链路、什么场景下能测出来
+    validations:
+      required: true
+
+  - type: textarea
+    id: cost
+    attributes:
+      label: 代价是什么
+      description: 掉帧以外的成本。耗电、安全、影响其他软件、要不要重启。写不清楚的会被当成玄学拒掉
+    validations:
+      required: true
+
+  - type: input
+    id: revert
+    attributes:
+      label: 怎么还原
+      description: 注册表路径加原值，或者对应的命令
+    validations:
+      required: true
+
+  - type: dropdown
+    id: laptop
+    attributes:
+      label: 笔记本上能开吗
+      options:
+        - 能，没影响
+        - 能，但更费电
+        - 不建议，笔记本应该跳过
+    validations:
+      required: true

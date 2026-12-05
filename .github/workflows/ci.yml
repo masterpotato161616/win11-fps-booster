@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 语法检查
+        shell: pwsh
+        run: |
+          $bad = 0
+          Get-ChildItem -Recurse -Filter *.ps1 | ForEach-Object {
+            $err = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$err)
+            if ($err.Count -gt 0) {
+              Write-Host "$($_.Name) 第 $($err[0].Extent.StartLineNumber) 行: $($err[0].Message)"
+              $bad++
+            }
+          }
+          if ($bad -gt 0) { exit 1 }
+
+      - name: 编码检查
+        shell: pwsh
+        run: |
+          $bad = 0
+          Get-ChildItem -Recurse -Filter *.ps1 | ForEach-Object {
+            $b = Get-Content $_.FullName -Encoding Byte -TotalCount 3
+            if ($b[0] -ne 239 -or $b[1] -ne 187 -or $b[2] -ne 191) {
+              Write-Host "$($_.Name) 不是 UTF-8 BOM"
+              $bad++
+            }
+          }
+          if ($bad -gt 0) { exit 1 }
+
+      - name: 体检冒烟
+        shell: pwsh
+        run: ./WinFPS.ps1 -Mode check -NoColor
+
+      - name: 演练冒烟
+        shell: pwsh
+        run: ./WinFPS.ps1 -Mode all -DryRun -Yes -NoColor
