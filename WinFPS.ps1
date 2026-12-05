@@ -10,13 +10,15 @@ param(
     [switch]$NoColor,
     [switch]$ListBackups,
     [switch]$Recycle,
-    [switch]$Refresh
+    [switch]$Refresh,
+    [switch]$Enable,
+    [switch]$Disable
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$script:Version = '1.9.0'
+$script:Version = '1.10.0'
 $script:Author  = 'Masterpotato'
 $script:DataDir = Join-Path $env:LOCALAPPDATA 'WinFPS'
 $script:Undo    = New-Object System.Collections.ArrayList
@@ -50,6 +52,20 @@ function Warn   { param([string]$t) Write-Host ("  " + (Paint '!' '38;5;214') + 
 function Note   { param([string]$t) Write-Host ("     " + (Paint $t '38;5;244')) }
 
 
+function Refresh-Screen {
+    try { [Console]::Out.Flush() } catch { }
+    if ($script:FromLauncher) {
+        try {
+            Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
+            [Microsoft.VisualBasic.Interaction]::AppActivate($PID) | Out-Null
+        } catch { }
+    }
+    try {
+        $t0 = $Host.UI.RawUI.WindowTitle
+        $Host.UI.RawUI.WindowTitle = "$t0 "
+        $Host.UI.RawUI.WindowTitle = $t0
+    } catch { }
+}
 function Banner {
     Write-Host ''
     Write-Host (Paint '   ██████╗ ████████╗████████╗' '1;38;5;51')
@@ -67,6 +83,7 @@ function Banner {
     Write-Host ''
     Show-SystemInfo
     Write-Host ''
+    Refresh-Screen
 }
 
 function Test-Admin {
@@ -506,51 +523,83 @@ function Invoke-UpdateManager {
         if (Request-Elevation 'update') { return }
         return
     }
-    Head 'Windows 更新状态'
+    Head 'Windows 更新'
     $rows = @(Get-UpdateState)
     foreach ($r in $rows) {
         $mark = if ($r.Bad) { Paint '✖' '38;5;203' } else { Paint '✔' '38;5;42' }
         Write-Host ("     $mark  {0,-16} {1}" -f $r.Item, $r.Value)
     }
-
     $bad = @($rows | Where-Object { $_.Bad })
+    $blocked = @($rows | Where-Object { $_.Item -eq '自动更新策略' -and $_.Bad })
     Write-Host ''
-    if ($bad.Count -eq 0) {
-        Note '更新是正常状态，没有被策略或服务限制。'
-        return
+    if ($blocked.Count -gt 0) {
+        Note '当前是「禁用更新」状态：系统不会自动下载和安装。'
+    } elseif ($bad.Count -eq 0) {
+        Note '当前是「正常」状态：更新按系统默认策略走。'
+    } else {
+        Note "有 $($bad.Count) 处被改动过，更新可能因此停掉。以「自动更新策略」为准。"
     }
 
-    Warn "有 $($bad.Count) 处被改动过，更新可能因此停掉。"
-    Note '这一步会把它们清回系统默认：解除服务禁用、删掉禁用和暂停的策略项、清空版本锁定。'
-    Note '只动策略和暂停，不改你的更新历史，也不下载任何东西。'
-    if ($DryRun) {
+    $action = ''
+    if ($Enable) { $action = 'enable' }
+    elseif ($Disable) { $action = 'disable' }
+    elseif ($DryRun) {
         Write-Host ''
-        Note '演练模式：上面是当前状态，这里不会改任何东西。去掉 -DryRun 才执行。'
+        Note '演练模式：上面是当前状态，不做任何改动。去掉 -DryRun 才会给出开关菜单。'
         return
-    }
-    if ([Console]::IsInputRedirected) { Warn '没有交互输入，已取消。要自动执行请加 -Yes'; return }
-    if (-not $Yes) {
-        $ans = Read-Host '    恢复为默认？[y/N]'
-        if ($ans -notmatch '^[Yy]') { Warn '已取消'; return }
+    } else {
+        Write-Host ''
+        Write-Host ("   " + (Paint '[1]' '38;5;81') + "  开启更新     " + (Paint '清掉禁用策略，服务恢复正常' '38;5;244'))
+        Write-Host ("   " + (Paint '[2]' '38;5;81') + "  禁用更新     " + (Paint '阻止自动下载安装，重启后依然生效' '38;5;244'))
+        Write-Host ("   " + (Paint '[0]' '38;5;81') + "  返回")
+        Write-Host ''
+        if ([Console]::IsInputRedirected) { Warn '没有交互输入，已退出。命令行请用 -Enable 或 -Disable'; return }
+        $pick = Read-Host '    选择'
+        if ($pick -eq '1') { $action = 'enable' }
+        elseif ($pick -eq '2') { $action = 'disable' }
+        else { Warn '已返回'; return }
     }
 
-    Head '恢复'
+    if ($action -eq 'disable') {
+        Head '禁用更新'
+        Reg-Set 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' 'NoAutoUpdate' 1 'DWord'
+        Reg-Set 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' 'AUOptions' 2 'DWord'
+        Write-Host ("  " + (Paint '✔' '38;5;42') + "  写入策略：不再自动下载和安装")
+        $s = Get-Service wuauserv -ErrorAction SilentlyContinue
+        if ($s -and $s.StartType -ne 'Disabled') {
+            $oldType = "$($s.StartType)"
+            Set-Service wuauserv -StartupType Disabled -ErrorAction SilentlyContinue
+            Add-Undo -Type 'Cmd' -Undo "Set-Service wuauserv -StartupType $oldType"
+            Write-Host ("  " + (Paint '✔' '38;5;42') + "  wuauserv 服务设为禁用")
+        }
+        try { Stop-Service wuauserv -Force -ErrorAction SilentlyContinue } catch { }
+        Log 'OK' '禁用 Windows 更新'
+        $f = Save-BackupFile
+        Write-Host ''
+        Note '已禁用。系统不会再自动拉更新，但不会影响已安装的补丁。'
+        Note '原理：NoAutoUpdate=1 加 AUOptions=2，等于关掉自动下载，只保留手动检查。'
+        if ($f) { Note "备份 $f" }
+        return
+    }
+
+    Head '开启更新'
+    $fixedSvc = 0
     foreach ($n in 'wuauserv', 'bits') {
         $s = Get-Service $n -ErrorAction SilentlyContinue
         if (-not $s) { continue }
         if ($s.StartType -eq 'Disabled') {
             Set-Service $n -StartupType Manual -ErrorAction SilentlyContinue
             Add-Undo -Type 'Cmd' -Undo "Set-Service $n -StartupType Disabled"
-            Write-Host ("  " + (Paint '✔' '38;5;42') + "  $n 服务启动类型改回手动")
-            Log 'OK' "$n 服务改回手动"
+            Write-Host ("  " + (Paint '✔' '38;5;42') + "  $n 启动类型改回手动")
+            Log 'OK' "$n 改回手动"
+            $fixedSvc++
         }
         if ((Get-Service $n).Status -ne 'Running') {
             Start-Service $n -ErrorAction SilentlyContinue
-            Write-Host ("  " + (Paint '✔' '38;5;42') + "  $n 服务已启动")
-            Log 'OK' "$n 服务已启动"
+            Write-Host ("  " + (Paint '✔' '38;5;42') + "  $n 已启动")
+            Log 'OK' "$n 已启动"
         }
     }
-
     $targets = @(
         @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'; N = @('NoAutoUpdate', 'AUOptions') }
         @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'; N = @('WUServer', 'WUStatusServer', 'UseWUServer', 'DisableWindowsUpdateAccess', 'DoNotConnectToWindowsUpdateInternetLocations', 'TargetReleaseVersion', 'TargetReleaseVersionInfo', 'SetDisableUXWUAccess') }
@@ -560,23 +609,19 @@ function Invoke-UpdateManager {
     $removed = 0
     foreach ($tg in $targets) {
         foreach ($name in $tg.N) {
-            $before = Reg-Get $tg.P $name
-            if ($null -ne $before) {
+            if ($null -ne (Reg-Get $tg.P $name)) {
                 Reg-Remove $tg.P $name
                 $removed++
                 Write-Host ("  " + (Paint '✔' '38;5;42') + "  清除 $name")
-                Log 'OK' "清除更新限制 $($tg.P)\$name"
+                Log 'OK' "清除 $name"
             }
         }
     }
-
     $f = Save-BackupFile
-    Head '结果'
-    Write-Host ("     清除 $removed 项限制")
-    if ($f) { Write-Host ("     " + (Paint '备份' '38;5;244') + "  $f") }
-    if (-not (Test-Admin)) { Note '没提权的话部分策略改不动，双击启动器再来一次。' }
-    Note '系统会在下次检查时自己拉取更新，不用手动点什么。'
-    Note '原理：只清策略项和暂停标记，不碰更新历史，也不会触发下载。'
+    Write-Host ''
+    Write-Host ("     清除 $removed 项限制，服务处理 $fixedSvc 个")
+    if ($f) { Note "备份 $f" }
+    Note '原理：清掉策略和暂停标记，系统会在下次检查时自己拉取，不用手动点。'
 }
 
 function PowerSetting-Get {
@@ -597,7 +642,9 @@ function PowerCfg-Set {
         return
     }
     $old = PowerSetting-Get $Sub $Setting
-    if ($null -eq $old) { throw "读不到该项原值，不敢改，跳过: $Setting" }
+    if ($null -eq $old) {
+        throw "SKIP|当前电源方案里没有这一项（$Sub / $Setting）|部分主板和网卡驱动不提供这个电源设置，属于正常情况，跳过不影响其他项。想确认的话：控制面板 → 电源选项 → 更改计划设置 → 更改高级电源设置，找对应的子项"
+    }
     $null = powercfg /setacvalueindex SCHEME_CURRENT $Sub $Setting $Value 2>$null
     if ($LASTEXITCODE -ne 0) { throw "powercfg 不支持该项: $Setting" }
     $null = powercfg /setactive SCHEME_CURRENT 2>$null
@@ -1207,8 +1254,47 @@ function Invoke-Action {
         }
         return 'ok'
     } catch {
-        Write-Host ("  " + (Paint '✖' '38;5;203') + "  $label  " + (Paint "→ $($_.Exception.Message)" '38;5;244'))
-        Log 'FAIL' "$label  $($_.Exception.Message)"
+        $msg = "$($_.Exception.Message)"
+        $reason = $msg
+        $fix = ''
+        if ($msg -match '^SKIP\|') {
+            $parts = $msg.Split('|')
+            $reason = if ($parts.Count -gt 1) { $parts[1] } else { '这台机器不支持这一项' }
+            $fix = if ($parts.Count -gt 2) { $parts[2] } else { '跳过不影响其他项' }
+            Write-Host ("  " + (Paint '·' '38;5;244') + "  $label  " + (Paint '跳过' '38;5;244'))
+            Write-Host ("      原因  " + (Paint $reason '38;5;244'))
+            if ($fix) { Write-Host ("      处理  " + (Paint $fix '38;5;244')) }
+            Log 'SKIP' "$label  原因: $reason"
+            return 'skip-ok'
+        }
+        if ($msg -match '\|') {
+            $parts = $msg.Split('|', 2)
+            $reason = $parts[0]
+            $fix = $parts[1]
+        } else {
+            switch -Regex ($msg) {
+                'administrator|管理员|拒绝访问|UnauthorizedAccess|Access is denied' {
+                    $reason = '权限不够，改不了这一项'
+                    $fix = '用管理员身份运行：双击「双击我-启动.bat」，或者右键 PowerShell 选「以管理员身份运行」'
+                }
+                '不支持|not supported|not recognized|不支持该项' {
+                    $reason = '这台机器或这个驱动不提供这项设置'
+                    $fix = '属于正常情况，跳过不影响其他项'
+                }
+                '不存在|not found|cannot find' {
+                    $reason = '目标路径或服务在这台机器上不存在'
+                    $fix = '可能是系统版本差异，跳过即可'
+                }
+                '被占用|being used|in use' {
+                    $reason = '目标文件或服务正在被使用'
+                    $fix = '关掉相关程序或服务后重试'
+                }
+            }
+        }
+        Write-Host ("  " + (Paint '✖' '38;5;203') + "  $label")
+        Write-Host ("      原因  " + (Paint $reason '38;5;244'))
+        if ($fix) { Write-Host ("      处理  " + (Paint $fix '38;5;244')) }
+        Log 'FAIL' "$label  原因: $reason  处理: $fix"
         return 'fail'
     } finally {
         $script:DryLog = $null
@@ -1465,10 +1551,11 @@ function Show-Menu {
     Write-Host ("   " + (Paint '[7]' '38;5;81') + "  清理内存     " + (Paint '把进程工作集压回页面文件，会掉帧，开游戏前别用' '38;5;244'))
     Write-Host ("   " + (Paint '[8]' '38;5;81') + "  清理 C 盘    " + (Paint '先扫描再确认，列出每一项能释放多少' '38;5;244'))
     Write-Host ("   " + (Paint '[9]' '38;5;81') + "  查看日志     " + (Paint '最近几次运行都做了什么' '38;5;244'))
-    Write-Host ("   " + (Paint '[10]' '38;5;81') + " 恢复更新     " + (Paint '被优化脚本禁掉的更新，还原成系统默认' '38;5;244'))
+    Write-Host ("   " + (Paint '[10]' '38;5;81') + " 更新开关     " + (Paint '开启或禁用 Windows 自动更新' '38;5;244'))
     Write-Host ("   " + (Paint '[0]' '38;5;81') + "  退出")
     Write-Host ''
     if (Test-IsLaptop) { Note '笔记本和台式机跑同一套。插电时用，用电池时这些设置会让续航明显变短。' }
+    Refresh-Screen
     $ans = Read-Host '   你的选择'
     return $ans
 }
