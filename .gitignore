@@ -3,3 +3,4 @@ docs/_raw-*.txt
 *.tmp
 .DS_Store
 Thumbs.db
+_*-log.txt

@@ -10,7 +10,7 @@
 
 | # | 项目 | 模式 | 收益 | 风险 | 具体改动 | 生效 |
 |---|---|---|---|---|---|---|
-| 1 | 电源计划 → 卓越性能 | 网游 3A | ★★★★ | 低 | `powercfg /setactive e9a42b02-d5df-448d-aa00-03f14749eb61`（不存在则先用 `-duplicatescheme` 创建） | 立即 |
+| 1 | 电源计划 → 卓越性能 | 网游 3A | ★★★★ | 低 | `powercfg /setactive e9a42b02-d5df-448d-aa00-03f14749eb61`（不存在则先用 `-duplicatescheme` 创建；部分系统不提供该方案时自动退到「高性能」`8c5e7fda…`） | 立即 |
 | 2 | 关闭游戏录制后台 | 网游 3A | ★★★★ | 低 | `HKCU\System\GameConfigStore\GameDVR_Enabled=0`<br>`HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR\AppCaptureEnabled=0`<br>`HKLM\SOFTWARE\Policies\Microsoft\Windows\GameDVR\AllowGameDVR=0` | 重启游戏 |
 | 3 | 强制独占全屏 | 网游 3A | ★★★ | 低 | `HKCU\System\GameConfigStore\` 下 `GameDVR_FSEBehaviorMode=2`、`GameDVR_HonorUserFSEBehaviorMode=1`、`GameDVR_DXGIHonorFSEWindowsCompatible=1`、`GameDVR_EFSEFeatureFlags=0` | 重启游戏 |
 | 4 | 前台程序优先拿 CPU | 网游 3A | ★★ | 低 | `HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl\Win32PrioritySeparation=26` | 立即 |

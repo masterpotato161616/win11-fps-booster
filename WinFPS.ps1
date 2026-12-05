@@ -177,7 +177,10 @@ $script:Actions = @(
                 $null = powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 2>$null
             }
             $target = 'e9a42b02-d5df-448d-aa00-03f14749eb61'
-            if (((powercfg /list | Out-String) -notmatch 'e9a42b02')) { $target = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c' }
+            if (((powercfg /list | Out-String) -notmatch 'e9a42b02')) {
+                $target = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
+                Note '部分系统不提供「卓越性能」方案，已改用「高性能」（效果基本一致）'
+            }
             $null = powercfg /setactive $target 2>$null
             if ((Get-ActiveSchemeGuid) -eq $cur) { throw '切换电源计划失败，请确认已用管理员身份运行' }
             Add-Undo -Type 'Cmd' -Undo "powercfg /setactive $cur"

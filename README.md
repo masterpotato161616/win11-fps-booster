@@ -11,7 +11,11 @@
 
 网游模式 = 抢延迟 · 3A 模式 = 稳帧率 · 改了什么、怎么退回，全程可查
 
+[English](README.en.md) · [改动清单](docs/ACTIONS.md) · [首发文案](docs/LAUNCH.md)
+
 <img src="docs/preview-check.png" width="820" alt="体检报告">
+
+<sub>本机实测：优化前 **33 / 100** → 跑完全量优化后 **76 / 100**（同一台机器，Win11 专业版 · RTX 4050 Laptop · 16G）</sub>
 
 </div>
 
@@ -80,6 +84,10 @@
 改之前先知道自己差在哪。输入 `4` 会输出一个 0-100 的**游戏就绪分**，并逐条告诉你扣分原因和对应的设置位置：
 
 <img src="docs/preview-aaa.png" width="820" alt="3A 模式执行过程">
+
+跑完全量优化再复检，同一台机器从 33 分到 76 分，剩下的扣分项是软件层救不了的部分（VBS、启动项、驱动版本、虚拟内存）：
+
+<img src="docs/preview-after.png" width="820" alt="优化后复检">
 
 ## 一键还原
 
