@@ -15,14 +15,20 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$script:Version = '1.3.0'
+$script:Version = '1.3.1'
 $script:Author  = 'Masterpotato'
 $script:DataDir = Join-Path $env:LOCALAPPDATA 'WinFPS'
 $script:Undo    = New-Object System.Collections.ArrayList
+$script:GpuCache = $null
 $script:DryLog  = $null
 
-$osInfo = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
-$script:OSBuild = if ($osInfo) { [int]$osInfo.BuildNumber } else { 0 }
+$script:OSBuild = 0
+try {
+    $script:OSBuild = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber -ErrorAction Stop).CurrentBuildNumber
+} catch {
+    $osInfo = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+    if ($osInfo) { $script:OSBuild = [int]$osInfo.BuildNumber }
+}
 $script:OSName  = if ($script:OSBuild -ge 22000) { 'Windows 11' } elseif ($script:OSBuild -ge 10240) { 'Windows 10' } else { 'Windows' }
 $script:IsWin11 = $script:OSBuild -ge 22000
 
@@ -36,11 +42,10 @@ function Paint {
 }
 function Line   { param([string]$c = '38;5;240') Write-Host (Paint ('  ' + ('─' * 62)) $c) }
 function Head   { param([string]$t) Write-Host ''; Write-Host (Paint "  $t" '1;38;5;81') }
-function Ok     { param([string]$t) Write-Host ("  " + (Paint '✔' '38;5;42') + "  $t") }
-function Bad    { param([string]$t) Write-Host ("  " + (Paint '✖' '38;5;203') + "  $t") }
+
 function Warn   { param([string]$t) Write-Host ("  " + (Paint '!' '38;5;214') + "  $t") }
 function Note   { param([string]$t) Write-Host ("     " + (Paint $t '38;5;244')) }
-function Step   { param([string]$t) Write-Host ("  " + (Paint '·' '38;5;244') + "  " + (Paint $t '38;5;252')) }
+
 
 function Banner {
     Write-Host ''
@@ -89,7 +94,28 @@ function Test-IsLaptop {
     }
 }
 
+function Get-StartupCount {
+    $n = 0
+    foreach ($k in @(
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+        'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
+        'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'
+    )) {
+        try { $n += (Get-Item -Path $k -ErrorAction Stop).ValueCount } catch { }
+    }
+    foreach ($d in @(
+        (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup')
+        (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Startup')
+    )) {
+        if (Test-Path -LiteralPath $d -ErrorAction SilentlyContinue) {
+            $n += @(Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue).Count
+        }
+    }
+    return $n
+}
+
 function Get-MainGpu {
+    if ($script:GpuCache) { return $script:GpuCache }
     $all = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue)
     if ($all.Count -eq 0) { return $null }
     $excl = 'Virtual|基本显示|Basic Display|Remote|Mirror|Parsec|Spacedesk|Indirect|Dameware'
@@ -98,8 +124,8 @@ function Get-MainGpu {
     $live = @($real | Where-Object { $_.CurrentRefreshRate -gt 0 } | Sort-Object MaxRefreshRate -Descending)
     if ($live.Count -gt 0) { $real = $live }
     $dis = @($real | Where-Object { $_.Name -match 'NVIDIA|GeForce|RTX|GTX|Radeon|Arc' })
-    if ($dis.Count -gt 0) { return $dis[0] }
-    return $real[0]
+    $script:GpuCache = if ($dis.Count -gt 0) { $dis[0] } else { $real[0] }
+    return $script:GpuCache
 }
 
 function Get-ActiveSchemeGuid {
@@ -843,7 +869,7 @@ function Get-HealthReport {
     }
 
     try {
-        $n = @(Get-CimInstance Win32_StartupCommand -ErrorAction Stop).Count
+        $n = Get-StartupCount
         if ($n -gt 15) {
             $score -= 6
             [void]$issues.Add(@('✖', "开机启动项 $n 个（偏多）", '任务管理器 → 启动 里关掉不需要的', 6))
@@ -900,9 +926,8 @@ function Get-HealthReport {
         $os = Get-CimInstance Win32_OperatingSystem
         $gpuObj = Get-MainGpu
         $gpu = if ($gpuObj) { $gpuObj.Name } else { '未知' }
-        $disk = (Get-PhysicalDisk | Select-Object -First 1).MediaType
         $ram = [math]::Round($cs.TotalPhysicalMemory / 1GB)
-        Note "系统 $($os.Caption) $($os.Version)  ·  内存 ${ram}GB  ·  硬盘 $disk"
+        Note "系统 $($os.Caption) $($os.Version)  ·  内存 ${ram}GB"
         Note "显卡 $gpu  ·  机型 $(if (Test-IsLaptop) {'笔记本'} else {'台式机'})"
     } catch { }
 

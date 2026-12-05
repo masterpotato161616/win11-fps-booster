@@ -91,6 +91,22 @@ One full round trip on a real machine: 46 records restored, 0 failures, score 76
 
 No disabling Defender. It only adds game folder exclusions. No deleting services, no DNS changes, no drivers, no touching UAC or Windows Update.
 
+## Footprint
+
+One .ps1 file, 53 KB. No dependencies, 60 KB unpacked. No installer, no background service, nothing installed.
+
+| Action | Time |
+|---|---|
+| Start to menu | 0.5 s |
+| Health check | 1.1 s |
+| Full dry run | 1.4 s |
+| C: scan | 1.7 s |
+| Memory trim | 0.7 s |
+
+The speed came from deleting waste: `Get-PhysicalDisk` costs a full second just to print one line saying the disk is an SSD, so it's gone. Startup item count reads the registry instead of WMI. GPU info is queried once per run. The OS build comes from the registry instead of a WMI call on every start.
+
+Uninstall is deleting the folder. The only thing left on the system is the backup JSON in `%LOCALAPPDATA%\WinFPS\`.
+
 ## Known limits
 
 - Full write and rollback round trip verified on Windows 11. The Windows 10 branch is verified by build-number simulation only, not on real hardware yet
