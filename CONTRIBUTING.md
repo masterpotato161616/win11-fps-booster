@@ -35,3 +35,11 @@
 只用 PowerShell 5.1 的语法。`??`、三元、`-AsHashtable`、`Get-CimInstance -Property` 这些在 5.1 上跑不了。
 
 风格上代码里不写注释，靠命名和结构说清。文档可以多写，代码里不行。
+
+# 打包 exe
+
+```powershell
+.\tools\build-exe.ps1
+```
+
+用系统自带的 `csc.exe` 把脚本当嵌入资源编译成单文件，带 UAC 清单和图标，产物在 `dist\WinFPS.exe`。不需要装任何 SDK，.NET Framework 4.x 就行。加 `-NoElevate` 可以编一个不申请管理员权限的版本，方便调试。
