@@ -141,41 +141,12 @@ $manifest = @"
 "@
 Set-Content -LiteralPath (Join-Path $work 'app.manifest') -Value $manifest -Encoding UTF8
 
-Add-Type -AssemblyName System.Drawing
-$size = 64
-$bmp = New-Object System.Drawing.Bitmap($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-$g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAlias
-$g.Clear([System.Drawing.Color]::Transparent)
-$bg = New-Object System.Drawing.SolidBrush([System.Drawing.ColorTranslator]::FromHtml('#0d1117'))
-$g.FillEllipse($bg, 1, 1, $size - 3, $size - 3)
-$pen = New-Object System.Drawing.Pen([System.Drawing.ColorTranslator]::FromHtml('#3fb950'), 2.5)
-$g.DrawArc($pen, 8, 8, $size - 17, $size - 17, 135, 270)
-$brush = New-Object System.Drawing.SolidBrush([System.Drawing.ColorTranslator]::FromHtml('#58a6ff'))
-$font = New-Object System.Drawing.Font('Segoe UI', 26, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
-$fmt = New-Object System.Drawing.StringFormat
-$fmt.Alignment = [System.Drawing.StringAlignment]::Center
-$fmt.LineAlignment = [System.Drawing.StringAlignment]::Center
-$g.DrawString('W', $font, $brush, (New-Object System.Drawing.RectangleF(0, 0, $size, $size)), $fmt)
-$g.Dispose()
-$pngMs = New-Object System.IO.MemoryStream
-$bmp.Save($pngMs, [System.Drawing.Imaging.ImageFormat]::Png)
-$bmp.Dispose()
-$png = $pngMs.ToArray()
-$pngMs.Dispose()
-
-$icoPath = Join-Path $work 'app.ico'
-$fs = [System.IO.File]::Create($icoPath)
-$bw = New-Object System.IO.BinaryWriter($fs)
-$bw.Write([uint16]0); $bw.Write([uint16]1); $bw.Write([uint16]1)
-$bw.Write([byte]0); $bw.Write([byte]0); $bw.Write([byte]0); $bw.Write([byte]0)
-$bw.Write([uint16]1); $bw.Write([uint16]32)
-$bw.Write([uint32]$png.Length)
-$bw.Write([uint32]22)
-$bw.Write($png)
-$bw.Close(); $fs.Close()
-
+$icoPath = Join-Path $root 'assets\icon.ico'
+if (-not (Test-Path $icoPath)) {
+    $gen = Join-Path $root 'tools\make-icon.ps1'
+    if (Test-Path $gen) { & $gen | Out-Null }
+}
+if (-not (Test-Path $icoPath)) { throw '缺少 assets\icon.ico，先跑 tools\make-icon.ps1' }
 $outPath = Join-Path $root $Out
 $outDir = Split-Path -Parent $outPath
 if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
