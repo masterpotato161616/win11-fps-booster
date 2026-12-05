@@ -1,123 +1,232 @@
 # WinFPS
 
-Windows 10 / 11 gaming script. Two presets, one for online games and one for single-player. It prints every registry path it touches and can undo the whole run.
+Gaming tweaker for Windows 10 and 11. Two presets, one for online games and one for single-player. Every change is printed before it happens and can be undone in one command. No service disabling, no Defender shutdown, zero dependencies.
 
-![ci](https://github.com/masterpotato161616/win11-fps-booster/actions/workflows/ci.yml/badge.svg)
+[![ci](https://github.com/masterpotato161616/win11-fps-booster/actions/workflows/ci.yml/badge.svg)](https://github.com/masterpotato161616/win11-fps-booster/actions/workflows/ci.yml)
+[![release](https://img.shields.io/github/v/release/masterpotato161616/win11-fps-booster)](https://github.com/masterpotato161616/win11-fps-booster/releases)
+[![license](https://img.shields.io/github/license/masterpotato161616/win11-fps-booster)](LICENSE)
+[![platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6)](https://github.com/masterpotato161616/win11-fps-booster)
+
+![menu](docs/preview-menu.png)
+
+---
+
+## What it is
+
+One PowerShell script covering the parts of Windows that actually affect frame rate and input latency: power plan, Game DVR, exclusive fullscreen, mouse acceleration, TCP Nagle, GPU scheduling, Defender exclusions — 21 items total.
+
+Two things separate it from the usual "optimizer":
+
+1. Every change prints its exact registry path and value first. `-DryRun` shows the whole list without touching anything.
+2. Every value is snapshotted before it's written. One command puts all of it back.
+
+There's also a health check that scores the machine 0-100 and tells you what's wrong before you change anything.
+
+No dependencies. The PowerShell 5.1 that ships with Windows is enough.
+
+## Why not the usual optimizer
+
+Most of those scripts disable a screen of services you don't recognise, delete registry keys, and bundle something else in. When the machine breaks you reinstall.
+
+| | Typical optimizer | WinFPS |
+|---|---|---|
+| What changed | Black box | Every registry path and value printed |
+| Rollback | None | Full backup, one command |
+| Justification | Cargo cult bundle | Each item labelled with impact and risk |
+| Laptops | Desktop settings copied over | Detected, battery-draining items skipped |
+| Defender | Often disabled | Never. Game folder exclusions only |
+| Services | Often deleted | Never. Startup type at most |
+
+## Three ways to run it
+
+**exe** — download `WinFPS.exe`, double-click, accept the UAC prompt.
+
+**zip** — extract, double-click `双击我-启动.bat`.
+
+**Command line** — `.\WinFPS.ps1`. If it isn't elevated it relaunches itself through UAC.
+
+The exe is a thin wrapper: it unpacks the embedded script next to itself (`WinFPS-<hash>\WinFPS.ps1`) and hands it to PowerShell. Antivirus software may flag that pattern; the zip does exactly the same thing without the wrapper.
+
+## Menu
+
+```
+  [1]  online games     lower input latency and network jitter
+  [2]  single-player    smoother frame times
+  [3]  both             the usual choice
+  [4]  check only       read-only report and score
+  [5]  undo             back to the original state
+  [6]  advanced         five items with real trade-offs
+  [7]  free memory      trims working sets
+  [8]  clean C:         scan, then confirm, then delete
+```
+
+First time: pick 3, reboot once.
+
+## The 21 items
+
+**Both presets:** power plan to Ultimate Performance (falls back to High Performance when the system doesn't expose it), Game DVR off, forced exclusive fullscreen, foreground CPU priority, MMCSS game task priority, system animations off, background apps off.
+
+**Online games:** mouse acceleration off, TCP Nagle off, network throttling off, delivery optimization upload off, Wi-Fi full power and USB selective suspend off, PCIe link power saving off, CPU core parking off (skipped on laptops).
+
+**Single-player:** hardware-accelerated GPU scheduling on, Defender exclusions for game folders.
+
+Registry paths, impact and risk for every item: [docs/ACTIONS.md](docs/ACTIONS.md).
+
+**Advanced, off by default:** fixed pagefile, SysMain off, HVCI off, VBS off, per-game fullscreen optimization off. These have real costs — turning off VBS also kills WSL2 and Docker Desktop — so they live behind `6` and ask one at a time.
+
+## Health check
+
+`4` prints a read-only score and the reason behind each deduction:
 
 ![health check](docs/preview-check.png)
-
-That machine scored 33 before, 76 after the full preset.
-
-## Usage
-
-[Download the zip](https://github.com/masterpotato161616/win11-fps-booster/releases/latest/download/win11-fps-booster.zip), extract, double-click `双击我-启动.bat`. Say yes to the UAC prompt.
-
-Menu:
-
-| key | what |
-|---|---|
-| 1 | online games, latency |
-| 2 | single-player, frame time |
-| 3 | both |
-| 4 | report only, changes nothing |
-| 5 | undo |
-| 6 | advanced |
-| 7 | free memory |
-| 8 | clean C: drive |
-
-Reboot once afterwards. GPU scheduling needs it.
-
-## Windows 10
-
-Same script, branches on the build number and prints it in the banner. Windows 10 2004 and newer get everything; older builds are told to upgrade and the GPU scheduling entry is skipped automatically. Settings hints match the OS you're on, so you won't be sent to a menu that only exists on 11.
-
-Details in [docs/WIN10.md](docs/WIN10.md).
-
-## What the presets change
-
-Online: power plan, Game DVR, exclusive fullscreen, mouse acceleration, TCP Nagle, network throttling, delivery optimization upload, Wi-Fi power saving, USB selective suspend, PCIe link power saving, MMCSS, background apps.
-
-Single-player: power plan, Game DVR, exclusive fullscreen, hardware GPU scheduling, Defender exclusions for game folders, MMCSS, background apps.
-
-Registry paths, impact and risk for each item are in [docs/ACTIONS.md](docs/ACTIONS.md).
 
 Same machine after the full preset:
 
 ![after](docs/preview-after.png)
 
+A low score isn't a disaster; it just points at settings with headroom. Hardware limits stay limits.
+
+## Undo
+
+Before each write the old value, its type and whether it existed go into a backup file:
+
+```json
+{
+  "Type": "Reg",
+  "Path": "HKCU:\\Control Panel\\Mouse",
+  "Name": "MouseSpeed",
+  "Old": "1",
+  "Existed": true,
+  "OldKind": "String"
+}
+```
+
+Revert walks the log backwards, deletes values that weren't there and restores the rest with their original type. Power settings record the previous `ACSettingIndex`; if the old value can't be read, that item is skipped rather than changed without a way back.
+
+Backups live in `%LOCALAPPDATA%\WinFPS\`.
+
+One full round trip on a real machine: 46 records restored, 0 failures, score 76 → 33 → 76.
+
 ## Free memory
 
-Menu 7. Prints the top memory consumers and available RAM, trims every process working set, then prints available RAM again.
+Menu `7`. Lists the top memory consumers, trims every process working set, prints available RAM again.
 
-This machine went 6.51 GB to 7.96 GB. That is not extra memory — the pages were pushed to the pagefile and will be faulted back in when used. Running it right before a game doesn't help and can make the first minute stutter. It's for after you close a pile of apps and want the RAM back now.
+6.51 GB → 7.96 GB on this machine.
+
+That is not extra memory. The pages went to the pagefile and will be faulted back in when used. Running it right before a game doesn't help and can make the first minute stutter. It's for after you close a pile of apps.
 
 ## Clean C: drive
 
-Menu 8. Scan, list, confirm, delete, then report what was actually freed.
+Menu `8`. Scan, list, confirm, delete, report what was actually freed.
 
-Cleans temp files, Windows Update cache, delivery optimization cache, thumbnail cache, crash dumps, error reports.
+```
+user temp          2.55 GB
+Windows Update     1.04 GB   needs admin
+thumbnail cache    38.2 MB
+recycle bin       27.86 GB
 
-Does not touch `Windows.old` (size is reported only), program folders, your documents, or restore points.
+total 29.01 GB, of which 27.86 GB is the recycle bin (not touched by default)
+```
+
+Removes temp files, update cache, delivery optimization cache, thumbnail cache, crash dumps, error reports.
+
+Never touches `Windows.old` (reported, not deleted), program folders, your documents, or restore points.
 
 The recycle bin is a separate question because it holds things you deleted on purpose. On the CLI you have to pass `-Recycle`.
 
-Full list in [docs/CLEAN.md](docs/CLEAN.md).
+Details: [docs/CLEAN.md](docs/CLEAN.md).
+
+## Windows 10
+
+Same script, branches on the build number and prints it in the banner. Windows 10 2004 and newer get everything; older builds are told to upgrade and GPU scheduling is skipped. Settings hints match the OS you're on.
+
+Details: [docs/WIN10.md](docs/WIN10.md).
 
 ## CLI
 
 ```powershell
-.\WinFPS.ps1
-.\WinFPS.ps1 -Mode net
-.\WinFPS.ps1 -Mode aaa
-.\WinFPS.ps1 -Mode all
-.\WinFPS.ps1 -Mode check
-.\WinFPS.ps1 -Mode all -DryRun
-.\WinFPS.ps1 -Mode aaa -GamePath "D:\Games\xxx\game.exe"
-.\WinFPS.ps1 -Mode revert
-.\WinFPS.ps1 -Mode ram
-.\WinFPS.ps1 -Mode disk
-.\WinFPS.ps1 -Mode disk -Recycle
+.\WinFPS.ps1                  # menu
+.\WinFPS.ps1 -Mode net        # online games
+.\WinFPS.ps1 -Mode aaa        # single-player
+.\WinFPS.ps1 -Mode all        # both
+.\WinFPS.ps1 -Mode check      # report only
+.\WinFPS.ps1 -Mode revert     # undo
+.\WinFPS.ps1 -Mode ram        # memory trim
+.\WinFPS.ps1 -Mode disk       # C: cleanup
+.\WinFPS.ps1 -Mode backups    # list backups
 ```
 
-`-DryRun` prints what would change and writes nothing. No dependencies, the PowerShell 5.1 that ships with Windows 11 is enough.
+| switch | purpose |
+|---|---|
+| `-DryRun` | print what would happen, write nothing |
+| `-Yes` | skip confirmations |
+| `-Advanced` | include the advanced items |
+| `-GamePath <exe>` | per-game fullscreen optimization |
+| `-Recycle` | include the recycle bin in disk cleanup |
+| `-Backup <json>` | revert a specific backup |
+| `-NoColor` | disable ANSI colour |
 
-## Undo
+## Layout
 
-Before each write the old value, its type and whether it existed go into `%LOCALAPPDATA%\WinFPS\backup-<timestamp>.json`. Revert walks that log backwards and deletes values that weren't there. Power settings are reverted by duplicating the scheme up front and switching back.
+```
+WinFPS.ps1              main script, 1100 lines, no comments
+双击我-启动.bat          double-click launcher with elevation
+README.md               Chinese readme
+README.en.md            this file
+docs/                   action list, cleanup policy, Win10 notes, screenshots
+tools/                  test suite, exe builder, screenshot renderer
+.github/                CI and issue templates
+```
 
-One full round trip on a real machine: 46 records restored, 0 failures, score 76 to 33 and back to 76.
+## Internals
 
-## What it won't do
-
-No disabling Defender. It only adds game folder exclusions. No deleting services, no DNS changes, no drivers, no touching UAC or Windows Update.
+- PowerShell 5.1 only, no PS7-only syntax
+- Single file, no third-party modules
+- Saved as UTF-8 with BOM; without the BOM, 5.1 reads Chinese as GBK and throws parse errors. CI checks this
+- The exe is built with the `csc.exe` that ships with .NET Framework — no SDK needed
+- OS build comes from the registry, not a WMI call on every start
 
 ## Footprint
 
-One .ps1 file, 53 KB. No dependencies, 60 KB unpacked. No installer, no background service, nothing installed.
+| | |
+|---|---|
+| script | 53 KB |
+| exe | 61.5 KB |
+| zip | 20 KB |
+
+No installer, no background process, no service. Uninstall is deleting the folder; the only thing left behind is the backup JSON in `%LOCALAPPDATA%\WinFPS\`.
 
 | Action | Time |
 |---|---|
 | Start to menu | 0.5 s |
 | Health check | 1.1 s |
 | Full dry run | 1.4 s |
-| C: scan | 1.7 s |
-| Memory trim | 0.7 s |
 
-The speed came from deleting waste: `Get-PhysicalDisk` costs a full second just to print one line saying the disk is an SSD, so it's gone. Startup item count reads the registry instead of WMI. GPU info is queried once per run. The OS build comes from the registry instead of a WMI call on every start.
+## FAQ
 
-Uninstall is deleting the folder. The only thing left on the system is the backup JSON in `%LOCALAPPDATA%\WinFPS\`.
+**Anything to install?** No. PowerShell 5.1, present since Windows 10 1607.
+
+**Antivirus flags it?** It edits the registry, adjusts services and adds AV exclusions — exactly what EDR watches for, and the exe unpacks a script to disk. The code is readable; use `-DryRun` to preview.
+
+**No difference after applying?** Reboot. GPU scheduling, HVCI and VBS need it. If your GPU is the bottleneck, no script fixes that.
+
+**Can I undo everything?** Yes. Files deleted by the disk cleanup are gone for good, which is why cleanup is a separate menu item.
+
+**Does it disable Defender?** No. Game folder exclusions only.
+
+**Windows 10?** Yes, 2004 and newer in full.
 
 ## Known limits
 
-- Full write and rollback round trip verified on Windows 11. The Windows 10 branch is verified by build-number simulation only, not on real hardware yet
-- Some boards have no PCIe power saving or wireless adapter setting, that entry reports a failure and the rest continues
-- Low latency modes in the GPU control panel can't be scripted, set them by hand
-- A low score is sometimes a hardware problem. XMP, discrete GPU routing, running on AC power are on you
+- Full write and rollback round trip verified on Windows 11. The Windows 10 branch is verified by build-number simulation only
+- Some boards have no PCIe power saving or wireless adapter setting; that entry reports a failure and the rest continues
+- Low latency modes in the GPU control panel can't be scripted
+- A low score is sometimes hardware. XMP, discrete GPU routing and running on AC power are on you
 
 ## Contributing
 
-How to add a tweak is in [CONTRIBUTING.md](CONTRIBUTING.md). For bugs use the issue template and paste what `-Mode check` prints.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Run `.\tools\test.ps1` before opening a PR — 16 checks, also run in CI.
 
-## Author
+## License
 
 MIT, Masterpotato.
