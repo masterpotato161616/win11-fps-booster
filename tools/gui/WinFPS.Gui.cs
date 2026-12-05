@@ -13,10 +13,11 @@ namespace WinFPS
 {
     static class Program
     {
-        public const string Version = "1.11.0";
+        public const string Version = "1.12.0";
         public const string Author = "Masterpotato";
         public static string ScriptPath;
         public static string DataDir;
+        public static Image BgImage;
 
         [STAThread]
         static void Main()
@@ -28,6 +29,22 @@ namespace WinFPS
                 ScriptPath = ExtractScript();
                 DataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinFPS");
                 if (!Directory.Exists(DataDir)) Directory.CreateDirectory(DataDir);
+                try
+                {
+                    Assembly asm = Assembly.GetExecutingAssembly();
+                    foreach (string n in asm.GetManifestResourceNames())
+                    {
+                        if (n.EndsWith("bg.png", StringComparison.OrdinalIgnoreCase))
+                        {
+                            using (Stream s = asm.GetManifestResourceStream(n))
+                            {
+                                if (s != null) BgImage = Image.FromStream(s);
+                            }
+                            break;
+                        }
+                    }
+                }
+                catch { }
             }
             catch (Exception ex)
             {
@@ -284,6 +301,11 @@ namespace WinFPS
         public MainForm()
         {
             AutoScaleMode = AutoScaleMode.None;
+            if (Program.BgImage != null)
+            {
+                BackgroundImage = Program.BgImage;
+                BackgroundImageLayout = ImageLayout.Stretch;
+            }
             Text = "WinFPS  ·  v" + Program.Version;
             Size = new Size(1180, 820);
             MinimumSize = new Size(960, 620);
@@ -304,13 +326,13 @@ namespace WinFPS
             Panel body = new Panel();
             body.Dock = DockStyle.Fill;
             body.Padding = new Padding(22, 12, 22, 6);
-            body.BackColor = Theme.Bg;
+            body.BackColor = Color.Transparent;
             Controls.Add(body);
 
             Panel left = new Panel();
             left.Dock = DockStyle.Left;
             left.Width = 348;
-            left.BackColor = Theme.Bg;
+            left.BackColor = Color.Transparent;
 
             CardPanel right = new CardPanel();
             right.Dock = DockStyle.Fill;
@@ -375,7 +397,7 @@ namespace WinFPS
             Panel footer = new Panel();
             footer.Dock = DockStyle.Bottom;
             footer.Height = 36;
-            footer.BackColor = Theme.Bg;
+            footer.BackColor = Color.Transparent;
             Controls.Add(footer);
 
             status = new Label();
@@ -402,7 +424,7 @@ namespace WinFPS
             Panel header = new Panel();
             header.Dock = DockStyle.Top;
             header.Height = 96;
-            header.BackColor = Theme.Bg;
+            header.BackColor = Color.Transparent;
             Controls.Add(header);
 
             Label title = new Label();

@@ -19,7 +19,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$script:Version = '1.11.0'
+$script:Version = '1.12.0'
 $script:Author  = 'Masterpotato'
 $script:DataDir = Join-Path $env:LOCALAPPDATA 'WinFPS'
 $script:Undo    = New-Object System.Collections.ArrayList
@@ -566,19 +566,35 @@ function Invoke-UpdateManager {
         Reg-Set 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' 'NoAutoUpdate' 1 'DWord'
         Reg-Set 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' 'AUOptions' 2 'DWord'
         Write-Host ("  " + (Paint '✔' '38;5;42') + "  写入策略：不再自动下载和安装")
-        $s = Get-Service wuauserv -ErrorAction SilentlyContinue
-        if ($s -and $s.StartType -ne 'Disabled') {
-            $oldType = "$($s.StartType)"
-            Set-Service wuauserv -StartupType Disabled -ErrorAction SilentlyContinue
-            Add-Undo -Type 'Cmd' -Undo "Set-Service wuauserv -StartupType $oldType"
-            Write-Host ("  " + (Paint '✔' '38;5;42') + "  wuauserv 服务设为禁用")
+        Reg-Set 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' 'DisableWindowsUpdateAccess' 1 'DWord'
+        Reg-Set 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' 'SetDisableUXWUAccess' 1 'DWord'
+        Write-Host ("  " + (Paint '✔' '38;5;42') + "  关闭更新入口的访问权限")
+
+        foreach ($n in 'wuauserv', 'UsoSvc', 'WaaSMedicSvc', 'bits', 'DoSvc') {
+            $s = Get-Service $n -ErrorAction SilentlyContinue
+            if (-not $s) { continue }
+            if ($s.StartType -ne 'Disabled') {
+                $oldType = "$($s.StartType)"
+                Set-Service $n -StartupType Disabled -ErrorAction SilentlyContinue
+                Add-Undo -Type 'Cmd' -Undo "Set-Service $n -StartupType $oldType"
+                Write-Host ("  " + (Paint '✔' '38;5;42') + "  $n 设为禁用启动")
+            }
+            try { Stop-Service $n -Force -ErrorAction SilentlyContinue } catch { }
         }
-        try { Stop-Service wuauserv -Force -ErrorAction SilentlyContinue } catch { }
+
+        try {
+            $tasks = @(Get-ScheduledTask -TaskPath '\Microsoft\Windows\UpdateOrchestrator\*' -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Disabled' })
+            foreach ($tk in $tasks) {
+                Disable-ScheduledTask -TaskPath $tk.TaskPath -TaskName $tk.TaskName -ErrorAction SilentlyContinue | Out-Null
+                Add-Undo -Type 'Cmd' -Undo "Enable-ScheduledTask -TaskPath '$($tk.TaskPath)' -TaskName '$($tk.TaskName)' -ErrorAction SilentlyContinue | Out-Null"
+            }
+            if ($tasks.Count -gt 0) { Write-Host ("  " + (Paint '✔' '38;5;42') + "  禁用 $($tasks.Count) 个更新计划任务") }
+        } catch { }
         Log 'OK' '禁用 Windows 更新'
         $f = Save-BackupFile
         Write-Host ''
-        Note '已禁用。系统不会再自动拉更新，但不会影响已安装的补丁。'
-        Note '原理：NoAutoUpdate=1 加 AUOptions=2，等于关掉自动下载，只保留手动检查。'
+        Note '已永久禁用：策略、服务、计划任务三层都关了，重启后依然生效。'
+        Note '原理：策略关自动下载，服务禁用阻止后台拉起，计划任务禁用防止 WaaSMedic 自己修回来。'
         if ($f) { Note "备份 $f" }
         return
     }
