@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet('menu','net','aaa','all','check','revert','backups','ram','disk')]
+    [ValidateSet('menu','net','aaa','all','check','revert','backups','ram','disk','advanced')]
     [string]$Mode = 'menu',
     [switch]$DryRun,
     [switch]$Yes,
@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$script:Version = '1.2.0'
+$script:Version = '1.3.0'
 $script:Author  = 'Masterpotato'
 $script:DataDir = Join-Path $env:LOCALAPPDATA 'WinFPS'
 $script:Undo    = New-Object System.Collections.ArrayList
@@ -55,6 +55,26 @@ function Test-Admin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
     $p  = New-Object Security.Principal.WindowsPrincipal($id)
     return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Request-Elevation {
+    param([string]$TargetMode)
+    $exe = (Get-Process -Id $PID).Path
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Mode', $TargetMode)
+    if ($Yes) { $a += '-Yes' }
+    if ($Advanced) { $a += '-Advanced' }
+    if ($NoColor) { $a += '-NoColor' }
+    if ($Recycle) { $a += '-Recycle' }
+    if ($GamePath) { $a += @('-GamePath', "`"$GamePath`"") }
+    Warn '这一步要管理员权限，正在用管理员身份重开。'
+    try {
+        Start-Process -FilePath $exe -ArgumentList $a -Verb RunAs -ErrorAction Stop
+        exit
+    } catch {
+        Warn '提权被拒绝了，或者这台机器不允许 UAC 提权。'
+        Note '自己右键「双击我-启动.bat」→ 以管理员身份运行。'
+        return $false
+    }
 }
 
 function Test-IsLaptop {
@@ -495,8 +515,9 @@ function Invoke-RamClean {
 
     if ($DryRun) { Note '演练模式，没有动任何进程。'; return }
     if (-not $Yes) {
-        $ans = Read-Host "`n    把各进程的工作集压回页面文件？[Y/n]"
-        if ($ans -and $ans -notmatch '^[Yy]') { Warn '已取消'; return }
+        if ([Console]::IsInputRedirected) { Warn '没有交互输入，已取消。要自动执行请加 -Yes'; return }
+        $ans = Read-Host "`n    把各进程的工作集压回页面文件？[y/N]"
+        if ($ans -notmatch '^[Yy]') { Warn '已取消'; return }
     }
 
     $r = Clear-WorkingSet
@@ -566,6 +587,10 @@ function Get-CleanReport {
 }
 
 function Invoke-DiskClean {
+    if (-not (Test-Admin) -and -not $DryRun) {
+        if (Request-Elevation 'disk') { return }
+        Note '以普通权限继续，部分系统目录会跳过。'
+    }
     $drive = $env:SystemDrive
     $vol = Get-Volume -DriveLetter $drive.TrimEnd(':') -ErrorAction SilentlyContinue
     $freeBefore = if ($vol) { $vol.SizeRemaining } else { 0 }
@@ -615,6 +640,7 @@ function Invoke-DiskClean {
     if (-not $Yes) {
         Write-Host ''
         Warn '删掉的文件找不回来，这里没有撤销。'
+        if ([Console]::IsInputRedirected) { Warn '没有交互输入，已取消。要自动执行请加 -Yes'; return }
         $ans = Read-Host "    确认清理？[y/N]"
         if ($ans -notmatch '^[Yy]') { Warn '已取消'; return }
     }
@@ -900,6 +926,7 @@ function Invoke-Revert {
             $File = $files[0].FullName
             if ($files.Count -gt 1) { Note "多个备份，按 -Yes 直接取最新的：$($files[0].Name)" }
         } else {
+            if ([Console]::IsInputRedirected) { Warn '有多份备份但读不到输入，请用 -Backup 指定要还原哪一份'; return }
             Head '选择要还原的备份'
             for ($i = 0; $i -lt $files.Count; $i++) {
                 Write-Host ("     [$($i+1)]  " + $files[$i].Name + "   " + (Paint $files[$i].LastWriteTime.ToString('yyyy-MM-dd HH:mm') '38;5;244'))
@@ -973,9 +1000,7 @@ function Show-Menu {
 function Run-Profile {
     param([string]$Profile)
     if (-not (Test-Admin) -and -not $DryRun) {
-        Warn '改系统设置要管理员权限。'
-        Note '双击「双击我-启动.bat」会自动提权，或者右键 PowerShell 用管理员身份打开。'
-        Note '只想看不动手的话，加 -DryRun 或者用 -Mode check。'
+        if (Request-Elevation $Profile) { return }
         return
     }
     $laptop = Test-IsLaptop
@@ -999,8 +1024,9 @@ function Run-Profile {
     Head "$title  ·  共 $($targets.Count) 项"
 
     if (-not $DryRun -and -not $Yes) {
-        $ans = Read-Host "   将修改 $($targets.Count) 项设置，全部自动备份可还原。继续？[Y/n]"
-        if ($ans -and $ans -notmatch '^[Yy]') { Warn '已取消'; return }
+        if ([Console]::IsInputRedirected) { Warn '没有交互输入，已取消。要自动执行请加 -Yes'; return }
+        $ans = Read-Host "   将修改 $($targets.Count) 项设置，全部自动备份可还原。继续？[y/N]"
+        if ($ans -notmatch '^[Yy]') { Warn '已取消'; return }
     }
 
     $stat = @{ ok = 0; skip = 0; fail = 0 }
@@ -1024,8 +1050,7 @@ function Run-Profile {
 
 function Run-Advanced {
     if (-not (Test-Admin) -and -not $DryRun) {
-        Warn '改系统设置要管理员权限。'
-        Note '双击「双击我-启动.bat」会自动提权。'
+        if (Request-Elevation 'advanced') { return }
         return
     }
     $targets = @($script:Actions | Where-Object { $_.Advanced })
@@ -1081,9 +1106,7 @@ if ($Mode -eq 'revert') { Invoke-Revert -File $Backup; return }
 
 $needsAdmin = $Mode -in @('net','aaa','all')
 if ($needsAdmin -and -not (Test-Admin) -and -not $DryRun) {
-    Warn '这个工具要改系统设置，需要管理员权限。'
-    Note '请双击「双击我-启动.bat」，它会自动提权；或者右键 PowerShell → 以管理员身份运行。'
-    Note '只想看看不动手？加 -DryRun，或直接跑 -Mode check。'
+    if (Request-Elevation $Mode) { exit 1 }
     exit 1
 }
 
@@ -1103,6 +1126,7 @@ if ($Mode -eq 'menu') {
     return
 }
 
+if ($Mode -eq 'advanced') { Run-Advanced; return }
 if ($Mode -eq 'ram') { Invoke-RamClean; return }
 if ($Mode -eq 'disk') { Invoke-DiskClean; return }
 

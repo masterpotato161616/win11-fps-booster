@@ -12,6 +12,8 @@ Windows 10 / 11 游戏优化脚本。网游和 3A 用两套参数，改了什么
 
 [下载 zip](https://github.com/masterpotato161616/win11-fps-booster/releases/latest/download/win11-fps-booster.zip)，解压，双击 `双击我-启动.bat`。会弹 UAC，点是。
 
+也可以直接在 PowerShell 里跑 `.\WinFPS.ps1`，权限不够时它会自己弹 UAC 用管理员身份重开，不用先手动开管理员窗口。
+
 菜单：
 
 | 键 | 作用 |
@@ -104,6 +106,8 @@ Win10 2004 及以上全功能支持；更老的版本会提示升级，并自动
 ## 参与
 
 加一项优化的流程写在 [CONTRIBUTING.md](CONTRIBUTING.md)。报 bug 用 issue 模板，把 `-Mode check` 的输出贴上来。
+
+改完跑一遍 `.\tools\test.ps1`，16 项检查，CI 里也在跑。
 
 ## 关于
 
