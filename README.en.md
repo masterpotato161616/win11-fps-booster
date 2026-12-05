@@ -10,7 +10,7 @@ That machine scored 33 before, 76 after the full preset.
 
 ## Usage
 
-Download the zip, extract, double-click `双击我-启动.bat`. Say yes to the UAC prompt.
+[Download the zip](https://github.com/masterpotato161616/win11-fps-booster/releases/latest/download/win11-fps-booster.zip), extract, double-click `双击我-启动.bat`. Say yes to the UAC prompt.
 
 Menu:
 
@@ -68,6 +68,10 @@ No disabling Defender. It only adds game folder exclusions. No deleting services
 - Some boards have no PCIe power saving or wireless adapter setting, that entry reports a failure and the rest continues
 - Low latency modes in the GPU control panel can't be scripted, set them by hand
 - A low score is sometimes a hardware problem. XMP, discrete GPU routing, running on AC power are on you
+
+## Contributing
+
+How to add a tweak is in [CONTRIBUTING.md](CONTRIBUTING.md). For bugs use the issue template and paste what `-Mode check` prints.
 
 ## Author
 

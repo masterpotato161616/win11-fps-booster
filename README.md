@@ -10,7 +10,7 @@ Windows 11 游戏优化脚本。网游和 3A 用两套参数，改了什么会�
 
 ## 用法
 
-下载 zip 解压，双击 `双击我-启动.bat`。会弹 UAC，点是。
+[下载 zip](https://github.com/masterpotato161616/win11-fps-booster/releases/latest/download/win11-fps-booster.zip)，解压，双击 `双击我-启动.bat`。会弹 UAC，点是。
 
 菜单：
 
@@ -68,6 +68,10 @@ Windows 11 游戏优化脚本。网游和 3A 用两套参数，改了什么会�
 - 部分主板没有 PCIe 节能或无线省电子项，那一条会报失败，不影响其他
 - 驱动面板里的低延迟模式（NVIDIA 低延迟、AMD Anti-Lag）脚本改不了，得手动开
 - 分数低到一定程度靠软件补不上，BIOS 里的 XMP、独显直连、插电跑这些得自己弄
+
+## 参与
+
+加一项优化的流程写在 [CONTRIBUTING.md](CONTRIBUTING.md)。报 bug 用 issue 模板，把 `-Mode check` 的输出贴上来。
 
 ## 关于
 
