@@ -14,8 +14,11 @@ if not "%errorlevel%"=="0" (
 set "PS=powershell"
 where pwsh >nul 2>&1 && set "PS=pwsh"
 
+set "WINFPS_LAUNCHER=1"
 "%PS%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0WinFPS.ps1" %*
 
-echo.
-echo   Press any key to close...
-pause >nul
+if errorlevel 1 (
+    echo.
+    echo   Something went wrong. Press any key to close...
+    pause >nul
+)

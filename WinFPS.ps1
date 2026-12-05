@@ -15,10 +15,12 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$script:Version = '1.5.0'
+$script:Version = '1.6.0'
 $script:Author  = 'Masterpotato'
 $script:DataDir = Join-Path $env:LOCALAPPDATA 'WinFPS'
 $script:Undo    = New-Object System.Collections.ArrayList
+$script:LogLines = New-Object System.Collections.ArrayList
+$script:FromLauncher = ($env:WINFPS_LAUNCHER -eq '1')
 $script:GpuCache = $null
 $script:DryLog  = $null
 
@@ -176,11 +178,66 @@ function Open-Log {
 
 function Log {
     param([string]$Level, [string]$Message)
+    if ($script:LogLines.Count -lt 300) {
+        [void]$script:LogLines.Add([pscustomobject]@{ Level = $Level; Message = $Message })
+    }
     if (-not $script:LogPath) { return }
     try {
         $line = "{0}  {1,-5} {2}" -f (Get-Date -Format 'HH:mm:ss'), $Level, $Message
         [System.IO.File]::AppendAllText($script:LogPath, $line + "`r`n", (New-Object System.Text.UTF8Encoding $true))
     } catch { }
+}
+
+function Show-EndBanner {
+    if (-not $script:FromLauncher) { return }
+    $ok = @($script:LogLines | Where-Object { $_.Level -eq 'OK' })
+    $fail = @($script:LogLines | Where-Object { $_.Level -eq 'FAIL' })
+    $dry = @($script:LogLines | Where-Object { $_.Level -eq 'DRY' })
+
+    Write-Host ''
+    Line '38;5;240'
+    Write-Host ("   " + (Paint '运行结束' '1;38;5;252'))
+    if ($script:LogPath) {
+        Write-Host ("     " + (Paint '日志' '38;5;244') + "  $script:LogPath")
+    }
+
+    if ($ok.Count -gt 0) {
+        Write-Host ''
+        Write-Host ("   " + (Paint "这次改了 $($ok.Count) 项" '1;38;5;42'))
+        foreach ($l in ($ok | Select-Object -Last 15)) {
+            Write-Host ("     " + (Paint '✔' '38;5;42') + "  " + $l.Message)
+        }
+        if ($ok.Count -gt 15) { Write-Host ("     " + (Paint "…前 $($ok.Count - 15) 项见日志" '38;5;244')) }
+    }
+    if ($fail.Count -gt 0) {
+        Write-Host ''
+        Write-Host ("   " + (Paint "失败 $($fail.Count) 项" '1;38;5;203'))
+        foreach ($l in $fail) {
+            Write-Host ("     " + (Paint '✖' '38;5;203') + "  " + $l.Message)
+        }
+    }
+    if ($dry.Count -gt 0) {
+        Write-Host ''
+        Write-Host ("   " + (Paint "演练：将会改动 $($dry.Count) 项，实际没动" '1;38;5;214'))
+        foreach ($l in ($dry | Select-Object -Last 10)) {
+            Write-Host ("     " + (Paint '·' '38;5;244') + "  " + $l.Message)
+        }
+    }
+    if ($ok.Count -eq 0 -and $fail.Count -eq 0 -and $dry.Count -eq 0) {
+        Write-Host ''
+        $msg = switch ($Mode) {
+            'check' { '只做了体检，没有改动任何设置' }
+            'revert' { '还原完成，结果见上方' }
+            'logs' { '只读取了日志' }
+            default { '这一轮没有需要改动的地方' }
+        }
+        Write-Host ("     " + (Paint $msg '38;5;244'))
+    }
+
+    Write-Host ''
+    Line '38;5;240'
+    if ([Console]::IsInputRedirected) { return }
+    $null = Read-Host '  按回车关闭窗口'
 }
 
 function Show-Logs {
@@ -849,7 +906,11 @@ function Invoke-Action {
         }
         & $Act.Apply
         Write-Host ("  " + (Paint '✔' '38;5;42') + "  $label")
-        foreach ($d in $script:DryLog) { Write-Host ("       " + (Paint $d '38;5;244')) }
+        if ($DryRun) { Log 'DRY' "$label" } else { Log 'OK' "$label" }
+        foreach ($d in $script:DryLog) {
+            Write-Host ("       " + (Paint $d '38;5;244'))
+            Log 'DETAIL' $d
+        }
         return 'ok'
     } catch {
         Write-Host ("  " + (Paint '✖' '38;5;203') + "  $label  " + (Paint "→ $($_.Exception.Message)" '38;5;244'))
@@ -1227,6 +1288,7 @@ if ($ListBackups -or $Mode -eq 'backups') {
     return
 }
 
+try {
 if ($Mode -eq 'check') {
     $s = Get-HealthReport
     if ($s -lt 60) { Write-Host ''; Warn '分数偏低，建议直接跑 [3] 全量优化，然后重启再来看。' }
@@ -1238,6 +1300,7 @@ if ($Mode -eq 'revert') { Invoke-Revert -File $Backup; return }
 $needsAdmin = $Mode -in @('net','aaa','all')
 if ($needsAdmin -and -not (Test-Admin) -and -not $DryRun) {
     if (Request-Elevation $Mode) { exit 1 }
+    Show-EndBanner
     exit 1
 }
 
@@ -1263,3 +1326,5 @@ if ($Mode -eq 'ram') { Invoke-RamClean; return }
 if ($Mode -eq 'disk') { Invoke-DiskClean; return }
 
 Run-Profile $Mode
+}
+finally { Show-EndBanner }

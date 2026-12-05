@@ -156,6 +156,26 @@ Every run writes a log to `%LOCALAPPDATA%\WinFPS\logs\`, named with timestamp an
 
 Menu `9` or `-Mode logs` shows the last ten runs and the tail of the newest one.
 
+## The window stays open
+
+When started from the exe or the bat, the window stays open after the run and lists what happened this time. Press Enter to close:
+
+```
+  ──────────────────────────────────────────────
+   done
+     log  C:\Users\you\AppData\Local\WinFPS\logs\winfps-20261205-202541-net.log
+
+     changed 14 items
+       ✔  power plan -> ultimate
+       ✔  game dvr off
+       ...
+
+  ──────────────────────────────────────────────
+    press enter to close
+```
+
+Failed items are listed separately with the reason. Running from a shell (`.\WinFPS.ps1 -Mode check`) does not pause — the behaviour only applies when launched from the launcher.
+
 ## Windows 10
 
 Same script, branches on the build number and prints it in the banner. Windows 10 2004 and newer get everything; older builds are told to upgrade and GPU scheduling is skipped. Settings hints match the OS you're on.

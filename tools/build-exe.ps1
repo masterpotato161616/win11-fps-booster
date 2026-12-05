@@ -96,10 +96,17 @@ static class Program
 
             ProcessStartInfo psi = new ProcessStartInfo("powershell.exe", sb.ToString());
             psi.UseShellExecute = false;
+            psi.EnvironmentVariables["WINFPS_LAUNCHER"] = "1";
             Process p = Process.Start(psi);
             p.WaitForExit();
             int code = p.ExitCode;
             p.Dispose();
+            if (code != 0)
+            {
+                Console.WriteLine();
+                Console.WriteLine("  Something went wrong (exit " + code + "). Press Enter to close.");
+                try { Console.ReadLine(); } catch { }
+            }
             return code;
         }
         catch (Exception ex)

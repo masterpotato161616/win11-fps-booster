@@ -106,6 +106,13 @@ if ($after.Count -gt 0) {
 $r = Run-Main @('-Mode', 'logs')
 Result '日志查看可用' ($r.Text -match '最近的运行记录')
 
+Write-Host '检查窗口保持'
+$env:WINFPS_LAUNCHER = '1'
+$r = Run-Main @('-Mode', 'check')
+$env:WINFPS_LAUNCHER = $null
+Result '启动器模式打印结束横幅' ($r.Text -match '运行结束')
+Result '横幅里带日志路径' ($r.Text -match '日志')
+
 Write-Host ''
 Write-Host "通过 $pass 项，失败 $fail 项"
 if ($fail -gt 0) { exit 1 }
