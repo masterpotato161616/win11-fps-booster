@@ -1,6 +1,6 @@
 # 改动清单
 
-21 项，全部可还原。`-Mode revert` 按倒序恢复。
+24 项，全部可还原。`-Mode revert` 按倒序恢复。
 
 收益是预期，不是保证。风险指对系统功能的影响，不指稳定性。
 
@@ -29,6 +29,8 @@
 | 无线网卡满功率、关 USB 休眠 | 中 | 低 | powercfg 无线适配器节能改最高性能，USB 选择性暂停关 | 立即 |
 | 关 PCIe 链路省电 | 中 | 低 | powercfg 子项 `501a4d13…` / `ee12f906…` = 0 | 重启 |
 | 关 CPU 核心停泊 | 中 | 中 | powercfg 子项 CPMINCORES=100、PROCTHROTTLEMIN=100。笔记本跳过，费电 | 立即 |
+| 关粘滞键等辅助快捷键 | 中 | 低 | `HKCU\Control Panel\Accessibility\` 下 StickyKeys `Flags=506`、ToggleKeys `Flags=58`、FilterKeys `Flags=122` | 立即 |
+| MMCSS 少留 CPU 给后台 | 低 | 低 | `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\SystemResponsiveness=10`（默认 20） | 立即 |
 
 ## 3A
 
@@ -46,6 +48,7 @@
 | 关 HVCI | 高 | 高 | `HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity\Enabled=0` | 内核防护变弱，要重启 |
 | 关 VBS | 高 | 高 | `bcdedit /set hypervisorlaunchtype off` | WSL2、Docker Desktop、沙盒跟着一起没 |
 | 关单个游戏的全屏优化 | 中 | 低 | `HKCU\...\AppCompatFlags\Layers` 给 exe 写 `~ DISABLEDXMAXIMIZEDWINDOWEDMODE` | 要 `-GamePath` 指定 exe |
+| 关网卡中断裁决和节能以太网 | 高 | 中 | `Set-NetAdapterAdvancedProperty` 把 `InterruptModeration`、`EEE`、`EEELinkAdvertisement`、`GreenEthernet` 设 0 | 网卡会重连一次 |
 
 ## 还原怎么实现
 

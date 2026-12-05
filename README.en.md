@@ -1,4 +1,4 @@
-# WinFPS
+﻿# WinFPS
 
 Gaming tweaker for Windows 10 and 11. Two presets, one for online games and one for single-player. Every change is printed before it happens and can be undone in one command. No service disabling, no Defender shutdown, zero dependencies.
 
@@ -13,7 +13,7 @@ Gaming tweaker for Windows 10 and 11. Two presets, one for online games and one 
 
 ## What it is
 
-One PowerShell script covering the parts of Windows that actually affect frame rate and input latency: power plan, Game DVR, exclusive fullscreen, mouse acceleration, TCP Nagle, GPU scheduling, Defender exclusions — 21 items total.
+One PowerShell script covering the parts of Windows that actually affect frame rate and input latency: power plan, Game DVR, exclusive fullscreen, mouse acceleration, TCP Nagle, GPU scheduling, Defender exclusions — 24 items total.
 
 Two things separate it from the usual "optimizer":
 
@@ -62,7 +62,7 @@ The exe is a thin wrapper: it unpacks the embedded script next to itself (`WinFP
 
 First time: pick 3, reboot once.
 
-## The 21 items
+## The 24 items
 
 **Both presets:** power plan to Ultimate Performance (falls back to High Performance when the system doesn't expose it), Game DVR off, forced exclusive fullscreen, foreground CPU priority, MMCSS game task priority, system animations off, background apps off.
 

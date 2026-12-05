@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$script:Version = '1.3.2'
+$script:Version = '1.4.0'
 $script:Author  = 'Masterpotato'
 $script:DataDir = Join-Path $env:LOCALAPPDATA 'WinFPS'
 $script:Undo    = New-Object System.Collections.ArrayList
@@ -348,6 +348,55 @@ $script:Actions = @(
         Apply={
             PowerCfg-Set '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1' '12bbebe6-58d6-4636-95bb-3217ef867c1a' '0'
             PowerCfg-Set '2a737441-1930-4402-8d77-b2bebba308a3' '48e6b7a6-50f5-4782-a5d4-53bb8f07e226' '0'
+        }
+    }
+    [pscustomobject]@{
+        Id='stickykeys'; Title='关掉粘滞键等辅助快捷键'; Profiles=@('net'); Impact=2; Risk='低'; Laptop=''
+        Desc='连按五次 Shift 会弹粘滞键提示，游戏里正打着突然跳出桌面就是它'
+        Test={ (Reg-Get 'HKCU:\Control Panel\Accessibility\StickyKeys' 'Flags') -eq '506' -and (Reg-Get 'HKCU:\Control Panel\Accessibility\ToggleKeys' 'Flags') -eq '58' }
+        Apply={
+            Reg-Set 'HKCU:\Control Panel\Accessibility\StickyKeys' 'Flags' '506' 'String'
+            Reg-Set 'HKCU:\Control Panel\Accessibility\ToggleKeys' 'Flags' '58' 'String'
+            Reg-Set 'HKCU:\Control Panel\Accessibility\FilterKeys' 'Flags' '122' 'String'
+        }
+    }
+    [pscustomobject]@{
+        Id='sysresp'; Title='MMCSS 少留 CPU 给后台'; Profiles=@('net'); Impact=1; Risk='低'; Laptop=''
+        Desc='默认给非多媒体任务留 20% 的调度预算，降到 10% 让游戏和音频多分一点'
+        Test={ (Reg-Get 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' 'SystemResponsiveness') -eq 10 }
+        Apply={ Reg-Set 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile' 'SystemResponsiveness' 10 'DWord' }
+    }
+    [pscustomobject]@{
+        Id='niclat'; Title='关网卡中断裁决和节能以太网'; Profiles=@('net'); Impact=3; Risk='中'; Laptop=''; Advanced=$true
+        Desc='中断合并会攒够一批包才通知 CPU，绿色以太网会让链路进低功耗态，两者都增加延迟。改完网卡会重连一次'
+        Test={
+            $all = 0; $bad = 0
+            foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' })) {
+                foreach ($p in @(Get-NetAdapterAdvancedProperty -Name $a.Name -ErrorAction SilentlyContinue)) {
+                    if ($p.RegistryKeyword -match '^(InterruptModeration|\*InterruptModeration|EEE|EEELinkAdvertisement|GreenEthernet|EnableGreenEthernet)$') {
+                        $all++
+                        if ($p.RegistryValue -ne '0') { $bad++ }
+                    }
+                }
+            }
+            if ($all -eq 0) { return '这块网卡没有暴露中断裁决或节能以太网设置，跳过' }
+            return ($bad -eq 0)
+        }
+        Apply={
+            if ($DryRun) { DryNote 'Set-NetAdapterAdvancedProperty 关掉中断裁决 / 节能以太网'; return }
+            $done = 0
+            foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' })) {
+                foreach ($p in @(Get-NetAdapterAdvancedProperty -Name $a.Name -ErrorAction SilentlyContinue)) {
+                    if ($p.RegistryKeyword -notmatch '^(InterruptModeration|\*InterruptModeration|EEE|EEELinkAdvertisement|GreenEthernet|EnableGreenEthernet)$') { continue }
+                    if ($p.RegistryValue -eq '0') { continue }
+                    $old = $p.RegistryValue
+                    Set-NetAdapterAdvancedProperty -Name $a.Name -RegistryKeyword $p.RegistryKeyword -RegistryValue 0 -ErrorAction Stop
+                    Add-Undo -Type 'Cmd' -Undo "Set-NetAdapterAdvancedProperty -Name '$($a.Name)' -RegistryKeyword '$($p.RegistryKeyword)' -RegistryValue $old -ErrorAction SilentlyContinue"
+                    Note "$($a.Name) / $($p.DisplayName): $old → 0"
+                    $done++
+                }
+            }
+            if ($done -eq 0) { throw '没有需要改的项' }
         }
     }
     [pscustomobject]@{
