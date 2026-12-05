@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet('menu','net','aaa','all','check','revert','backups','ram','disk','advanced')]
+    [ValidateSet('menu','net','aaa','all','check','revert','backups','ram','disk','advanced','logs')]
     [string]$Mode = 'menu',
     [switch]$DryRun,
     [switch]$Yes,
@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$script:Version = '1.4.1'
+$script:Version = '1.5.0'
 $script:Author  = 'Masterpotato'
 $script:DataDir = Join-Path $env:LOCALAPPDATA 'WinFPS'
 $script:Undo    = New-Object System.Collections.ArrayList
@@ -152,6 +152,54 @@ function Add-Undo {
 function DryNote {
     param([string]$Text)
     if ($null -ne $script:DryLog) { [void]$script:DryLog.Add($Text) }
+}
+
+function Open-Log {
+    param([string]$Mode)
+    try {
+        $dir = Join-Path $script:DataDir 'logs'
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        $script:LogPath = Join-Path $dir "winfps-$stamp-$Mode.log"
+        $head = @(
+            "WinFPS $script:Version  by $script:Author"
+            "时间    $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
+            "模式    $Mode"
+            "系统    $script:OSName Build $script:OSBuild"
+            "主机    $env:COMPUTERNAME"
+            "管理员  $(Test-Admin)"
+            '----------------------------------------'
+        )
+        [System.IO.File]::WriteAllLines($script:LogPath, $head, (New-Object System.Text.UTF8Encoding $true))
+    } catch { $script:LogPath = $null }
+}
+
+function Log {
+    param([string]$Level, [string]$Message)
+    if (-not $script:LogPath) { return }
+    try {
+        $line = "{0}  {1,-5} {2}" -f (Get-Date -Format 'HH:mm:ss'), $Level, $Message
+        [System.IO.File]::AppendAllText($script:LogPath, $line + "`r`n", (New-Object System.Text.UTF8Encoding $true))
+    } catch { }
+}
+
+function Show-Logs {
+    $dir = Join-Path $script:DataDir 'logs'
+    if (-not (Test-Path -LiteralPath $dir)) { Warn '还没有日志，跑一次优化或清理就会生成'; return }
+    $files = @(Get-ChildItem -LiteralPath $dir -Filter '*.log' | Sort-Object LastWriteTime -Descending)
+    if ($files.Count -eq 0) { Warn '日志目录是空的'; return }
+    Head '最近的运行记录'
+    $i = 1
+    foreach ($f in ($files | Select-Object -First 10)) {
+        Write-Host ("     [{0}]  {1}   {2}   {3:N1} KB" -f $i, $f.Name, $f.LastWriteTime.ToString('MM-dd HH:mm'), ($f.Length / 1KB))
+        $i++
+    }
+    Write-Host ''
+    $newest = $files[0]
+    Head "最近一次：$($newest.Name)"
+    Get-Content -LiteralPath $newest.FullName -Encoding UTF8 | Select-Object -Last 25 | ForEach-Object { Note $_ }
+    Write-Host ''
+    Note "完整日志在 $dir"
 }
 
 function Reg-Set {
@@ -600,6 +648,7 @@ function Invoke-RamClean {
     $delta = $after.FreeMB - $before.FreeMB
 
     Head '回收结果'
+    Log 'INFO' "内存 $($before.FreeMB)MB -> $($after.FreeMB)MB，处理 $($r.Touched) 个进程，跳过 $($r.Denied)"
     Write-Host ("     处理进程 {0} 个，没权限跳过 {1} 个" -f $r.Touched, $r.Denied)
     Write-Host ("     可用内存 {0} → {1}   {2}" -f (Format-Size ($before.FreeMB * 1MB)), (Format-Size ($after.FreeMB * 1MB)), (Paint ("+$(Format-Size ($delta * 1MB))") '38;5;42'))
     Write-Host ''
@@ -775,6 +824,7 @@ function Invoke-DiskClean {
     $vol2 = Get-Volume -DriveLetter $drive.TrimEnd(':') -ErrorAction SilentlyContinue
     $freeAfter = if ($vol2) { $vol2.SizeRemaining } else { 0 }
     Write-Host ''
+    Log 'INFO' "清理释放 $(Format-Size $freedTotal)，跳过 $failTotal 个文件"
     Write-Host ("     释放 {0}，C 盘剩余 {1} → {2}" -f (Paint (Format-Size $freedTotal) '1;38;5;42'), (Format-Size $freeBefore), (Format-Size $freeAfter))
     if ($failTotal -gt 0) { Note "$failTotal 个文件正在被占用，跳过，不影响其他。" }
     if (-not (Test-Admin)) { Note '有些目录要管理员权限才能清，双击启动器跑一遍能多清一些。' }
@@ -789,10 +839,12 @@ function Invoke-Action {
         try { $probe = & $Act.Test } catch { $probe = $false }
         if ($probe -is [string]) {
             Write-Host ("  " + (Paint '·' '38;5;244') + "  $label  " + (Paint $probe '38;5;244'))
+            Log 'SKIP' "$label  $probe"
             return 'skip-ok'
         }
         if ([bool]$probe) {
             Write-Host ("  " + (Paint '·' '38;5;244') + "  $label  " + (Paint '已是这个状态，跳过' '38;5;244'))
+            Log 'SKIP' "$label  已是最优"
             return 'skip-ok'
         }
         & $Act.Apply
@@ -801,6 +853,7 @@ function Invoke-Action {
         return 'ok'
     } catch {
         Write-Host ("  " + (Paint '✖' '38;5;203') + "  $label  " + (Paint "→ $($_.Exception.Message)" '38;5;244'))
+        Log 'FAIL' "$label  $($_.Exception.Message)"
         return 'fail'
     } finally {
         $script:DryLog = $null
@@ -820,6 +873,7 @@ function Save-BackupFile {
         records = @($script:Undo)
     }
     $payload | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $file -Encoding UTF8
+    Log 'INFO' "备份 $file（$($script:Undo.Count) 条）"
     return $file
 }
 
@@ -831,6 +885,9 @@ function Show-Summary {
         Write-Host ''
         Write-Host ("     " + (Paint '备份已保存' '38;5;179') + "  $BackupFile")
         Write-Host ("     " + (Paint '想反悔？' '38;5;244') + "  .\WinFPS.ps1 -Mode revert")
+    }
+    if ($script:LogPath) {
+        Write-Host ("     " + (Paint '本次日志' '38;5;244') + "  $script:LogPath")
     }
     if ($DryRun) { Write-Host ("`n     " + (Paint '这是演练模式，什么都没改。去掉 -DryRun 才会真正生效。' '38;5;214')) }
 }
@@ -1046,6 +1103,7 @@ function Invoke-Revert {
     }
     Head '还原结果'
     Write-Host ("     成功 " + (Paint $ok '38;5;42') + " 条 ·  失败 " + (Paint $fail '38;5;203') + " 条")
+    Log 'INFO' "还原 $([IO.Path]::GetFileName($File))  成功 $ok 失败 $fail"
     Note '部分项目（HVCI / VBS / GPU 调度）需要重启才真正恢复。'
 }
 
@@ -1062,6 +1120,7 @@ function Show-Menu {
     Write-Host ("   " + (Paint '[6]' '38;5;81') + "  高级选项     " + (Paint "含 $advCount 项有取舍的改动，默认不选" '38;5;179'))
     Write-Host ("   " + (Paint '[7]' '38;5;81') + "  清理内存     " + (Paint '把进程工作集压回页面文件，会掉帧，开游戏前别用' '38;5;244'))
     Write-Host ("   " + (Paint '[8]' '38;5;81') + "  清理 C 盘    " + (Paint '先扫描再确认，列出每一项能释放多少' '38;5;244'))
+    Write-Host ("   " + (Paint '[9]' '38;5;81') + "  查看日志     " + (Paint '最近几次运行都做了什么' '38;5;244'))
     Write-Host ("   " + (Paint '[0]' '38;5;81') + "  退出")
     Write-Host ''
     if (Test-IsLaptop) { Note '笔记本和台式机跑同一套。插电时用，用电池时这些设置会让续航明显变短。' }
@@ -1157,6 +1216,9 @@ if ($script:OSBuild -lt 19041) {
     Warn "当前 Build $($script:OSBuild) 偏老，硬件加速 GPU 调度等项会被跳过，建议升到 Windows 10 2004 以上。"
 }
 
+if ($Mode -notin @('logs','backups')) { Open-Log $Mode }
+if ($Mode -eq 'logs') { Show-Logs; return }
+
 if ($ListBackups -or $Mode -eq 'backups') {
     Head '已有备份'
     $files = @(Get-BackupFiles)
@@ -1190,6 +1252,7 @@ if ($Mode -eq 'menu') {
         '6' { Run-Advanced }
         '7' { Invoke-RamClean }
         '8' { Invoke-DiskClean }
+        '9' { Show-Logs }
         default { Write-Host ''; Note '再见。'; }
     }
     return

@@ -92,6 +92,20 @@ Result '新建的值被删除' ($null -eq $item.Bar)
 Remove-Item $key -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item $bk -Force -ErrorAction SilentlyContinue
 
+Write-Host '检查日志'
+$logDir = Join-Path $env:LOCALAPPDATA 'WinFPS\logs'
+$before = @(Get-ChildItem -LiteralPath $logDir -Filter '*.log' -ErrorAction SilentlyContinue).Count
+$null = Run-Main @('-Mode', 'check')
+$after = @(Get-ChildItem -LiteralPath $logDir -Filter '*.log' -ErrorAction SilentlyContinue)
+Result '生成了日志文件' ($after.Count -gt $before) "$before -> $($after.Count)"
+if ($after.Count -gt 0) {
+    $newest = $after | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $body = [System.IO.File]::ReadAllText($newest.FullName, [System.Text.Encoding]::UTF8)
+    Result '日志带环境头' ($body -match '模式' -and $body -match '系统')
+}
+$r = Run-Main @('-Mode', 'logs')
+Result '日志查看可用' ($r.Text -match '最近的运行记录')
+
 Write-Host ''
 Write-Host "通过 $pass 项，失败 $fail 项"
 if ($fail -gt 0) { exit 1 }

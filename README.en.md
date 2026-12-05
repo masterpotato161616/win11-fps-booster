@@ -144,6 +144,18 @@ The recycle bin is a separate question because it holds things you deleted on pu
 
 Details: [docs/CLEAN.md](docs/CLEAN.md).
 
+## Logs
+
+Every run writes a log to `%LOCALAPPDATA%\WinFPS\logs\`, named with timestamp and mode. The header records version, OS, host and whether it ran elevated; then one line per action:
+
+```
+20:19:10  SKIP  power plan -> ultimate    already optimal
+20:19:10  OK    sticky keys hotkeys off
+20:19:10  FAIL  NIC interrupt moderation  not exposed by this adapter
+```
+
+Menu `9` or `-Mode logs` shows the last ten runs and the tail of the newest one.
+
 ## Windows 10
 
 Same script, branches on the build number and prints it in the banner. Windows 10 2004 and newer get everything; older builds are told to upgrade and GPU scheduling is skipped. Settings hints match the OS you're on.
